@@ -32,10 +32,10 @@ operators as level 1. p = Wilcoxon rank-sum on best fitness vs the GA (uncorrect
 | Problem | Algorithm | Solved | Best | Worst | Mean | Median | Std | Evals to optimum (median) | p vs GA |
 |---|---|---|---|---|---|---|---|---|---|
 | onemax | ga | 30/30 | 1000 | 1000 | 1000.0 | 1000.0 | 0.0 | 90,859 | - |
-| onemax | random | 0/30 | 565 | 578 | 570.9 | 571.0 | 3.3 | - | < 0.001 |
+| onemax | random | 0/30 | 578 | 565 | 570.9 | 571.0 | 3.3 | - | < 0.001 |
 | onemax | hillclimb | 30/30 | 1000 | 1000 | 1000.0 | 1000.0 | 0.0 | 16,308 | - |
-| trap | ga | 0/30 | 335 | 358 | 347.4 | 347.0 | 4.9 | - | - |
-| trap | random | 0/30 | 179 | 192 | 182.7 | 182.5 | 2.7 | - | < 0.001 |
-| trap | hillclimb | 0/30 | 310 | 322 | 315.5 | 316.0 | 2.9 | - | < 0.001 |
+| trap | ga | 0/30 | 358 | 335 | 347.4 | 347.0 | 4.9 | - | - |
+| trap | random | 0/30 | 192 | 179 | 182.7 | 182.5 | 2.7 | - | < 0.001 |
+| trap | hillclimb | 0/30 | 322 | 310 | 315.5 | 316.0 | 2.9 | - | < 0.001 |
 
 ![Benchmarks](bench.png)
