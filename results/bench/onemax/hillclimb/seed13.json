@@ -1,0 +1,1 @@
+{"problem": "onemax", "setting": "hillclimb", "seed": 13, "bits": 1000, "optimum": 1000, "budget": 200000, "best": 1000, "solved": true, "evals_to_optimum": 18694, "trace": {"evaluations": [1, 2001, 4001, 6001, 8001, 10001, 12001, 14001, 16001, 18001, 20001], "best": [525, 821, 934, 960, 985, 992, 995, 996, 999, 999, 1000]}, "seconds": 0.16939902305603027}
