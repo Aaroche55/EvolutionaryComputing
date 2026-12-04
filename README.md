@@ -10,15 +10,17 @@ presses that clears the level as fast as possible.
 
 - **Target:** about 20.5 s, the best achievable clear (a hand-made route clears in 20.46 s; running flat out
   would take 20.44 s).
-- **Best result so far:** 25.91 s (seed 6, see [Reproducing our results](#reproducing-our-results)).
+- **Best result:** 21.57 s (sum fitness, seed 12 of the 30-seed experiments), 1.1 s off the hand-made route.
+  Over 30 seeds, sum fitness gives a median of 22.99 s and the Assignment 01 best configuration (tiered
+  fitness) 26.98 s. See [Experiments and results](#experiments-and-results).
 
 The design and its rationale are in the design documentation; the development history and experiments are
 in [`journal.md`](journal.md).
 
 ## Project structure
 
-Two packages that only meet at the `Game` API: `gallop/` knows nothing about evolution, and `evolution/`
-uses the game only through `Game` and `Result`.
+Two packages that only meet at the game's interface: `gallop/` knows nothing about evolution, and
+`evolution/` only plays games and reads their `Result`.
 
 ```
 gallop/                 the game
@@ -26,20 +28,25 @@ gallop/                 the game
   constants.py            physics constants copied from the reference game
   schema.py               pydantic models for the level JSON format
   level.py                JSON level loading -> tile grid
-  engine.py               World: deterministic 120 Hz simulation
+  engine.py               World: deterministic 120 Hz simulation (the reference engine)
+  fast.py                 the same engine compiled with Numba (~150x faster), used for training
   game.py                 Game / Result: the controller API
   render.py               optional pygame viewer + keyboard controller
   __main__.py             CLI: play, replay, bench
   levels/level1.json
 evolution/              the genetic algorithm
   genome.py               bitstring genome: random init, decode, encode
-  fitness.py              play a genome, compute fitness ("sum" or "tiered")
+  fitness.py              play a genome, compute fitness ("sum", "tiered" or "points")
   operators.py            single-point crossover, bit-flip mutation, negative tournament cull
   ga.py                   GAConfig and the generation loop
   rundir.py               saving/loading run directories and checkpoints
-  plot.py                 fitness and clear-time plots (needs the plot extra)
+  plot.py                 fitness and clear-time plots for one run (needs the plot extra)
+  experiment.py           30-seed experiments: level 1 ablations, baselines, OneMax and deceptive trap
+  analysis.py             statistics, Wilcoxon tests and charts for the experiments (needs the plot extra)
   __main__.py             CLI: train, resume, replay, plot
-tests/                  unit tests: level, schema, physics, Game API and every GA operator
+results/                the 30-seed experiment results (one JSON per run), summaries and charts
+tests/                  unit tests: level, schema, physics, Numba vs reference engine, Game API,
+                        every GA operator, benchmark functions and experiment settings
   data/level1_solution.json   hand-made action list that clears level 1 in 20.46 s
 og_game/                the original HTML/JavaScript game
 journal.md              research and design journal
@@ -53,14 +60,18 @@ project spec/           assignment specifications
 | Python | 3.13 (pinned in `.python-version`; `pyproject.toml` allows ≥ 3.11) | |
 | [uv](https://docs.astral.sh/uv/) | any recent release | environment and dependency management |
 | NumPy | ≥ 2.4.6 | genomes and GA operators |
+| Numba | ≥ 0.68.1 | compiled game engine for training (`gallop/fast.py`) |
 | pydantic | ≥ 2.14.4 | level file validation |
 | pygame-ce *(extra `render`)* | ≥ 2.5 | viewer for playing and replaying runs |
-| matplotlib *(extra `plot`)* | ≥ 3.11.2 | progress plots |
+| matplotlib *(extra `plot`)* | ≥ 3.11.2 | plots and experiment charts |
+| SciPy *(extra `plot`)* | ≥ 1.17.1 | Wilcoxon rank-sum tests in `evolution/analysis.py` |
 | pytest, ruff, ty *(dev group)* | ≥ 8, ≥ 0.17.6, ≥ 0.0.108 | tests, lint/format, type checking |
 
 `uv.lock` pins the exact version of every package, so `uv sync` installs the same environment on any
-machine. Python is pinned to 3.13 because pygame-ce has no wheels for 3.15 yet. The GA uses only NumPy and
-the Python standard library (`concurrent.futures` for parallel evaluation); no EA framework is used.
+machine. Python is pinned to 3.13 because pygame-ce has no wheels for 3.15 yet. Every EA element (operators,
+selection, the GA loop, the baselines) is our own code using NumPy and the Python standard library
+(`concurrent.futures` for parallel evaluation); no EA framework is used. SciPy is used only for the
+statistical tests.
 
 ## Installation
 
@@ -70,11 +81,12 @@ the Python standard library (`concurrent.futures` for parallel evaluation); no E
 2. From the repository root:
 
 ```sh
-uv sync --all-extras       # dependencies, pygame-ce viewer, matplotlib plots, dev tools
-uv run pytest              # run the tests (98; all pass with --all-extras)
+uv sync --all-extras       # dependencies, pygame-ce viewer, matplotlib + SciPy, dev tools
+uv run pytest              # run the tests (120; all pass with --all-extras)
 ```
 
-There is no other build step. Other checks, as run by CI (`.github/workflows/ci.yml`) on every push:
+There is no other build step. Numba compiles the engine the first time it is used in a process, which takes a
+few seconds. Other checks, as run by CI (`.github/workflows/ci.yml`) on every push:
 
 ```sh
 uv run ruff check .        # lint
@@ -100,6 +112,10 @@ uv run python -m gallop replay tests/data/level1_solution.json   # watch a recor
 uv run python -m gallop bench                                    # headless speed
 ```
 
+Training plays games with the Numba engine (`gallop/fast.py`); replay and the viewer use the reference
+engine (`gallop/engine.py`). The two give bit-identical results, which `tests/test_fast.py` checks. At
+population 2000, 100 generations take about 12 s on 12 cores.
+
 Ctrl-C during training loses at most the generation in progress. A resumed run gives exactly the same
 results as one that was never stopped.
 
@@ -108,7 +124,7 @@ results as one that was never stopped.
 All GA settings are command-line options of `train`. Settings marked *new runs only* are saved in the run
 directory's `config.json`, and a resumed run keeps them.
 
-| Option | Default | Best run (seed 6) | Meaning |
+| Option | Default | Assignment 01 best config | Meaning |
 |---|---|---|---|
 | `--population` | 400 | 2000 | population size N (even); N children per generation |
 | `--generations` | 100 | 500 | last generation to run to (generation 0 is the random population) |
@@ -116,14 +132,16 @@ directory's `config.json`, and a resumed run keeps them.
 | `--tournament-size` | 3 | 5 | k for the negative tournaments that cull 2N back to N |
 | `--mutation-rate` | 1/L | 5/L = `0.0020833333333333333` | per-bit flip probability; L = genes × 6 |
 | `--max-time` | 200 | 80 | seconds of game time per evaluation; must be ≤ genes / 5 |
-| `--fitness` | `sum` | `tiered` | fitness function (see below) |
+| `--fitness` | `sum` | `tiered` | fitness function: `sum`, `tiered` or `points` (see below) |
 | `--seed` | 0 | 6 | seeds the single random generator that drives the whole run |
 | `--workers` | all cores | all cores | evaluation processes; does not change results |
 | `--out` | `runs/seed<seed>` | | run directory |
 | `--resume` | | | continue the run saved in a run directory |
 
-The defaults are the original settings, kept so that early run directories still resume; the best settings
-are selected with flags. A configuration whose `max_time` is longer than the genome can play is rejected.
+The defaults are the original settings, kept so that early run directories still resume; other settings are
+selected with flags. A configuration whose `max_time` is longer than the genome can play is rejected. The
+30-seed experiments found that the Assignment 01 best configuration clears faster with `--fitness sum`, and
+that k = 3 and k = 5 perform the same ([Experiments and results](#experiments-and-results)).
 
 **How the GA works.** A genome is a bitstring; each 6-bit gene is read as an integer and taken modulo 6 to
 give the action for one 0.2 s decision step. Every bit starts as a fair coin flip. Each generation, N/2
@@ -131,18 +149,94 @@ random parent pairs make N children by single-point crossover, children are muta
 and parents and children are pooled and culled back to N by negative tournaments (draw k, remove the worst).
 The best fitness never gets worse. Fitness is minimised:
 
-- `sum`: `(1 - progress) + min(time, max_time) / max_time`, in [0, 2]. Rewards dying early (see the journal).
+- `sum`: `(1 - progress) + min(time, max_time) / max_time`, in [0, 2]. Rewards speed throughout, including
+  dying early (see the journal).
 - `tiered`: a clear scores `time / max_time` (in [0, 1]); a non-clear scores `2 - progress` (in [1, 2]).
   Any clear beats any non-clear.
+- `points`: ignores time. A clear scores `-(horseshoes + 5 × geese stomped)`; a non-clear scores
+  `2 - progress`. Evolves runs that collect as much as possible, not fast ones.
 
 `progress` is the furthest the horse got towards the goal as a fraction 0–1 (1.0 = cleared).
 
-## Reproducing our results
+## Experiments and results
 
-Every run is fully determined by its configuration and `--seed`, whatever the number of workers, because
-the game is deterministic and one seeded generator drives the GA. These commands reproduce the runs reported
-in the journal (2026-11-23) and the design documentation. Pass the mutation rate exactly as written: a
-rounded value changes which bits flip, and the run diverges.
+All Assignment 02 results are in [`results/`](results/), summarised in
+[`results/summary.md`](results/summary.md). Each setting was run for **seeds 1–30**.
+
+### Level 1
+
+Every setting plays exactly 1,002,000 games (population 2000 × 500 generations plus generation 0; population
+400 runs for 2504 generations). The measure is the fastest clear in the population at the end. Each setting is
+compared with the Assignment 01 best configuration by a two-sided Wilcoxon rank-sum test, Holm-corrected,
+with the Vargha–Delaney A12 effect size.
+
+| Setting | Changes from the best config | Cleared | Median | Best | p (Holm) |
+|---|---|---|---|---|---|
+| `best` | population 2000, k = 5, 400 genes, 5/L, tiered, `max_time` 80 s | 30/30 | 26.98 s | 24.07 s | – |
+| `sum` | sum fitness | 30/30 | **22.99 s** | **21.57 s** | < 0.001 |
+| `mut_1L` | mutation 1/L | 30/30 | 35.25 s | 28.37 s | < 0.001 |
+| `genes_1000` | 1000 genes (mutation still 5/L) | 30/30 | 36.21 s | 26.97 s | < 0.001 |
+| `k3` | k = 3 | 30/30 | 27.75 s | 24.64 s | 0.610 |
+| `pop400` | population 400 | 30/30 | 30.22 s | 25.22 s | 0.010 |
+| `default_a1` | the Assignment 01 default: population 400, k = 3, 1000 genes, 1/L, sum, 200 s | 30/30 | 40.22 s | 29.12 s | < 0.001 |
+| `random` | random search, same genome and fitness | 0/30 | – | – | < 0.001 |
+| `hillclimb` | (1+1) bit-flip hill climber, same genome, fitness and mutation rate | 27/30 | 59.30 s | 33.22 s | < 0.001 |
+
+### OneMax and deceptive trap
+
+The GA's operators (population 200, k = 5, mutation 1/L) against random search and the (1+1) hill climber,
+200,000 evaluations, stopping at the optimum. OneMax has 1000 bits; the trap function (Deb and Goldberg,
+1993) has 100 blocks of 4 bits, optimum 400.
+
+| Problem | GA | Hill climber | Random search |
+|---|---|---|---|
+| OneMax | 30/30 solved, median 90,859 evaluations | 30/30 solved, median 16,308 | 0/30, median best 571 |
+| Trap | 0/30, median best 347 | 0/30, median best 316 | 0/30, median best 182.5 |
+
+The journal (2026-12-04) discusses what these results mean for the design.
+
+### Reproducing the experiments
+
+```sh
+uv run python -m evolution.experiment level1      # level 1 settings and baselines -> results/level1/
+uv run python -m evolution.experiment bench       # OneMax and trap -> results/bench/
+uv run python -m evolution.experiment all         # both; --workers N sets the parallel runs (default: all cores)
+uv run python -m evolution.analysis               # statistics and charts -> results/summary.md, *.csv, *.png
+```
+
+Each run uses one process and runs are spread across cores. A run whose JSON file already exists is skipped,
+so a stopped batch resumes, and **with the committed `results/` in place nothing is re-run**: move or delete
+`results/level1` or `results/bench` to reproduce them from scratch. The level 1 batch is 270 runs and about
+16.5 CPU-hours (roughly 1.5 hours on 12 cores); the benchmarks take a few minutes. Every run is determined
+by its setting and seed, so a re-run gives identical files apart from the timing field (`seconds`).
+
+The experiment settings are defined in `evolution/experiment.py` (`BEST`, `LEVEL1_GA`, `BENCH_GA`). Any level 1
+setting can also be run as a normal training run, for example the best sum-fitness run:
+
+```sh
+uv run python -m evolution train --seed 12 --fitness sum --tournament-size 5 --genes 400 --max-time 80 \
+  --mutation-rate 0.0020833333333333333 --population 2000 --generations 500 --out runs/sum_seed12
+```
+
+Pass the mutation rate exactly as written: it is 5/2400 in full precision, and a rounded value changes which
+bits flip, so the run diverges.
+
+### Watching an experiment's best run
+
+Each run's JSON file stores its best genome as a bitstring. To watch one in the viewer:
+
+```sh
+uv run python -c "import json,sys,numpy as np; from evolution.genome import decode; \
+r=json.load(open(sys.argv[1])); print(json.dumps(decode(np.array(list(r['best_genome']),dtype=np.uint8))))" \
+  results/level1/sum/seed12.json > sum_seed12_actions.json
+uv run python -m gallop replay sum_seed12_actions.json            # the 21.57 s clear
+```
+
+### Assignment 01 single-seed runs
+
+The exploratory runs reported in the journal (2026-11-23) and the Assignment 01 presentation. They used one
+seed per setting, so they are leads, not conclusions; the 30-seed experiments above supersede them. Seed 6 of
+the `best` experiment setting is the same run as the last command below and reproduces it exactly.
 
 ```sh
 # Tournament size, sum fitness, 1000 genes, mutation 1/L, population 400
@@ -157,15 +251,16 @@ uv run python -m evolution train --seed 6 --tournament-size 5 --fitness tiered -
   --mutation-rate 0.0020833333333333333 --population 2000 --generations 500   # first clear gen 34, best 25.91 s
 ```
 
-Each run's results are in `runs/seed<N>/`. On 12 cores, 100 generations take about 2 minutes at population
-400 and about 10 minutes at population 2000.
+Each run's results are in `runs/seed<N>/`.
 
-### Benchmarks and statistics
+### Still to do
 
-*[TODO: commands for the 30-seed runs, the OneMax, deceptive trap and external benchmarks, the random-search
-and hill-climber baselines, the ablations and the Wilcoxon tests, with the seeds used, once implemented.]*
+*[TODO: the external benchmark with published results (Rastrigin or Mario AI, as planned in Assignment 01),
+with its commands and seeds, once chosen and implemented.]*
 
 ## Interpreting the output
+
+### Training runs
 
 **Console.** One line per generation (illustrative values):
 
@@ -179,8 +274,9 @@ At the end the best individual's fitness, progress, time and whether it cleared 
 
 **Reading a fitness value.** With `tiered`, a fitness below 1 means the level was cleared, and
 fitness × `max_time` is the clear time (e.g. 0.3239 × 80 s = 25.91 s); a fitness from 1 to 2 means no clear,
-and 2 − fitness is the progress reached. With `sum`, a cleared genome scores `time / max_time`, and a
-non-clear `(1 - progress) + time / max_time`.
+and 2 − fitness is the progress reached. With `sum`, a cleared genome scores `time / max_time` and a
+non-clear `(1 - progress) + time / max_time`, so a fast near-clear can outrank a slow clear. With `points`,
+a negative fitness is a clear and its magnitude is the points collected.
 
 **Run directory.** Updated after every generation:
 
@@ -201,6 +297,26 @@ population has converged on one route.
 
 **Replay.** `replay` plays the best genome in the pygame viewer and prints its `Result` (progress, cleared,
 death cause, time, horseshoes, geese stomped).
+
+### Experiments
+
+| file | contents |
+|---|---|
+| `results/level1/<setting>/seed<N>.json` | one run: `config`, `best_clear` (fastest clear in seconds, `Infinity` if none), `best_progress`, `evals_to_first_clear`, `best_genome` (bitstring), `trace` (fastest clear, best progress and clears after each generation, or every 2000 games for the baselines), `seconds` |
+| `results/bench/<problem>/<algorithm>/seed<N>.json` | one benchmark run: `best`, `solved`, `evals_to_optimum`, `trace` |
+| `results/summary.md` | the tables above, with all statistics |
+| `results/level1_summary.csv` | per setting: success rate, best/worst/mean/median/std clear time, median games to first clear, A12 and p-values (raw and Holm) against `best`, mean run time |
+| `results/bench_summary.csv` | per problem and algorithm: success rate, best/worst/mean/median/std fitness, median evaluations to the optimum, p-value against the GA |
+| `results/level1_final.png` | the 30 final clear times of each setting |
+| `results/level1_convergence.png` | fastest clear against games played (median and interquartile range), each setting against the best config |
+| `results/level1_first_clear.png` | how many of the 30 runs have found a clear, against games played |
+| `results/bench.png` | OneMax and trap convergence for the GA and both baselines |
+
+**Reading the statistics.** p is a two-sided Wilcoxon rank-sum (Mann–Whitney U) test against the best
+configuration; a run with no clear ranks below any clear. p-values are Holm-corrected for the eight
+comparisons. A12 is the probability that a run of the best configuration beats a run of the other setting:
+0.5 means no difference, below 0.5 means the other setting is better (e.g. 0.01 for sum fitness), above 0.5
+that it is worse.
 
 ## Controller API
 
@@ -223,6 +339,9 @@ while (score := game.run_one()) is None:
 game.result()   # Result(progress, cleared, died, death_cause, timed_out, time, ticks, steps,
                 #        horseshoes, horseshoes_total, geese_stomped)
 ```
+
+For training, `gallop.fast.simulate(actions, level=1, ticks_per_action=24, max_time=80.0)` plays a whole
+action list with the compiled engine and returns the same `Result`.
 
 | Action | value | |
 |---|---|---|
