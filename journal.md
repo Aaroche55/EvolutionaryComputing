@@ -147,9 +147,95 @@ in parallel on CPU cores beats data-parallel GPU execution. Measuring first (whe
 pointed straight at the engine. With training now about 50× faster, 30 seeded runs per setting are
 practical.
 
+## 2026-11-24 — Assignment 01 presentation
+
+**Structure.**
+
+| # | Slide | Rubric criterion |
+|---|---|---|
+| 1 | Title | |
+| 2 | Inspiration: Code Bullet [1]; our whiteboard plan | Project overview |
+| 3 | Goal: clear The Fair Green as close to ~20.5 s as possible; four objectives | Project overview |
+| 4 | The environment: genome → controller → game → result → fitness pipeline; 6 actions; the level | Project overview |
+| 5 | Design goals and the price of each | Design goals & constraints |
+| 6 | Six sources and what each changed in our design | Background research |
+| 7 | Representation and the evolution of our fitness function | EA design |
+| 8 | Generation loop and negative tournaments; default vs best settings | EA design |
+| 9 | Architecture: `gallop/` and `evolution/`, which only meet at the Game API | Implementation |
+| 10 | Tournament size results (k = 3, 5, 10) | Benchmarking |
+| 11 | Best clear time by run; diminishing gains at population 2000 | Benchmarking |
+| 12 | Assignment 02 benchmarking plan | Benchmarking |
+| 13 | Risks, how we handled them, what we learned | Challenges & risks |
+| 14 | Six unique selling points | Unique features |
+| 15 | Conclusion and future work | Conclusion |
+| 16 | Questions | Q&A |
+
+**Decisions made while preparing it:**
+
+- **Size of the search space as the hook.** 6 actions over 400 steps gives 6⁴⁰⁰ ≈ 10³¹¹ possible plans,
+  which shows why we search instead of enumerating. We framed the target as the ~20.5 s best possible
+  clear (hand-made 20.46 s, flat-out 20.44 s), so 25.91 s reads as a gap to close, not a finished result.
+- **Design goals as trade-offs.** Each goal is shown with what it cost us:
+  - reproducibility means the plan only memorises one level;
+  - the simple mod-6 encoding gives the 11/64 vs 10/64 bias;
+  - covering max time with the genome dilutes mutation, hence 1000 → 400 genes;
+  - fast headless evaluation means we only see a run by replaying it;
+  - writing our own operators means more to test (81 unit tests).
+- **Linking the literature to the design.** For each source we state what it changed in our design, rather
+  than just citing it:
+  - Holland [3]: bitstring genomes and single-point crossover.
+  - Goldberg [4]: deception. Our sum fitness rewarded horses that died early.
+  - Eiben & Smith [5]: (μ+λ) survival, tournaments, 1/L mutation.
+  - Miller & Goldberg [6]: tournament size sets selection pressure, the basis of our k tests.
+  - Togelius et al. [7]: evolved platformer agents and the Mario AI benchmark.
+  - Stanley & Miikkulainen [8]: NEAT, as future work for reactive controllers.
+- **Showing the fitness history.** The "galaxy-brain" slide shows each version we went through and why we
+  moved on:
+  - 1/progress: divides by zero at the start;
+  - (1 − p) + t/T: drowning fast scores well;
+  - weighting time ×10: changes nothing, because only order matters;
+  - tiered: any clear beats any crash.
+- **Being honest about evidence.** Every results chart notes that each setting ran on one seed. The talk
+  presents them as leads, and the statistics are deferred to Assignment 02.
+
+**Benchmarking plan committed to for Assignment 02** (the software spec says departures from what we present
+count against us, so we will document any change and the reason for it):
+
+- **Problems.**
+  - Level 1 (main problem). Metrics: success rate, best clear time, evaluations to first clear. Chosen
+    because it is deceptive, multimodal and non-separable.
+  - OneMax (candidate). Same bitstring encoding with a known optimum, so it checks the operators and speed.
+  - A deceptive trap function [9] (candidate). Tests whether crossover combines building blocks.
+  - One external benchmark with published results, still to be chosen: Rastrigin or Mario AI [7]. Mario AI
+    fits our problem best.
+- **Baselines.** Random search and a bit-flip hill climber, with the same evaluation budget.
+- **Ablations.** Tiered vs sum fitness, 5/L vs 1/L mutation, genome length.
+- **Protocol.** 30 seeds per configuration. We will report best, worst, mean, median and std, success rate
+  and convergence curves, and use Wilcoxon rank-sum tests [10] for any claim that one setting is better.
+
 ## References
 
 [1] Code Bullet, YouTube channel. https://www.youtube.com/@CodeBullet
 
 [2] Anthropic, Claude Code (model: Claude Opus 5.5), used to port the game to Python, implement the GA and the Numba and GPU engines, and run and summarise
 the experiments.
+
+[3] Holland, J. H. (1975) *Adaptation in Natural and Artificial Systems*. University of Michigan Press.
+
+[4] Goldberg, D. E. (1989) *Genetic Algorithms in Search, Optimization and Machine Learning*. Addison-Wesley.
+
+[5] Eiben, A. E. and Smith, J. E. (2015) *Introduction to Evolutionary Computing*. 2nd edn. Springer.
+
+[6] Miller, B. L. and Goldberg, D. E. (1995) 'Genetic algorithms, tournament selection, and the effects of
+noise', *Complex Systems*, 9(3), pp. 193–212.
+
+[7] Togelius, J., Karakovskiy, S. and Baumgarten, R. (2010) 'The 2009 Mario AI Competition', *IEEE Congress on
+Evolutionary Computation*.
+
+[8] Stanley, K. O. and Miikkulainen, R. (2002) 'Evolving neural networks through augmenting topologies',
+*Evolutionary Computation*, 10(2), pp. 99–127.
+
+[9] Deb, K. and Goldberg, D. E. (1993) 'Analyzing deception in trap functions', *Foundations of Genetic
+Algorithms 2*, pp. 93–108.
+
+[10] Wilcoxon, F. (1945) 'Individual comparisons by ranking methods', *Biometrics Bulletin*, 1(6), pp. 80–83.
