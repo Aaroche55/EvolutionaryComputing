@@ -169,6 +169,43 @@ count against us, so we will document any change and the reason for it):
 - **Protocol.** 30 seeds per configuration. We will report best, worst, mean, median and std, success rate
   and convergence curves, and use Wilcoxon rank-sum tests [10] for any claim that one setting is better.
 
+## 2026-12-03 — Design documentation for Assignment 02
+
+**How it was written.** The spec asks for design documentation alongside the code. We wrote it working from
+the software spec, the presentation, this journal and the code.
+
+**Structure.** Each section maps to an item the spec requires:
+
+| # | Section | Spec requirement |
+|---|---|---|
+| 1 | Overview | Project description |
+| 2 | Implementation language and environment | Justify the language; config needed to run elsewhere |
+| 3 | Architecture (module structure, algorithm flow, run directory) | Architecture diagrams: modules and algorithm flow |
+| 4 | Representation and initialisation | Representation, initialisation |
+| 5 | Fitness function | Fitness function |
+| 6 | Selection, variation and survival | Selection, crossover, mutation, replacement |
+| 7 | Termination criteria | Termination criteria |
+| 8 | Parameter settings and rationale | Parameters with rationale |
+| 9 | Links to the literature | Links between design and literature |
+| 10 | Enhancements beyond a basic GA | Innovation and features (rubric) |
+| 11 | Changes from Assignment 01 | Changes from A01, with reasons |
+| 12 | Limitations and future work | |
+| 13 | References | Consistent reference style  |
+| A | AI usage declaration | AI usage appendix |
+
+**Decisions made while writing it:**
+
+- **Diagrams as monospace text.** The module diagram (Figure 1) and the algorithm flow (Figure 2) are
+  box-and-arrow text in code blocks, which are quick to edit in Google Docs and can be redrawn as images
+  later.
+- **Test count.** The presentation said 81 tests; the suite is now 98 (96 pass, 2 skip without matplotlib).
+  Also documented as a change.
+- **Evidence kept honest.** The parameter rationale (Table 2) quotes our five single-seed runs and says they
+  are leads, not proven effects: the runs had different lengths, and seed 5 changed fitness, genome length
+  and mutation rate at once. Attribution is left to the ablations in the test report.
+- **Library references added.** Beyond the slide's sources we cite the tools the system depends on: NumPy
+  (Harris et al., 2020), matplotlib (Hunter, 2007), pydantic, pygame-ce, Python 3.13, uv, ruff, ty and pytest.
+
 ## References
 
 [1] Code Bullet, YouTube channel. https://www.youtube.com/@CodeBullet
