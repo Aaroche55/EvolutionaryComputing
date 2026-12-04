@@ -217,8 +217,8 @@ count against us, so we will document any change and the reason for it):
 
 [1] Code Bullet, YouTube channel. https://www.youtube.com/@CodeBullet
 
-[2] Anthropic, Claude Code (model: Claude Opus 5.5), used to port the game to Python, implement the GA and the
-Numba and GPU engines, run and summarise the experiments, and summarise the project as context for the presentation.
+[2] Anthropic, Claude Code (model: Claude Opus 5.5), used to port the game to Python, implement the GA and the Numba and GPU engines, and run and summarise
+the experiments.
 
 [3] Holland, J. H. (1975) *Adaptation in Natural and Artificial Systems*. University of Michigan Press.
 
