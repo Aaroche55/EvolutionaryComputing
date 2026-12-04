@@ -85,12 +85,12 @@ def holm(pvalues: list[float]) -> list[float]:
     return adjusted
 
 
-def describe(values: list[float]) -> dict[str, float]:
+def describe(values: list[float], maximise: bool = False) -> dict[str, float]:
     if not values:
         return dict.fromkeys(("best", "worst", "mean", "median", "std"), math.nan)
     return {
-        "best": min(values),
-        "worst": max(values),
+        "best": max(values) if maximise else min(values),
+        "worst": min(values) if maximise else max(values),
         "mean": statistics.fmean(values),
         "median": statistics.median(values),
         "std": statistics.stdev(values) if len(values) > 1 else 0.0,
@@ -257,7 +257,7 @@ def bench() -> tuple[list[dict[str, Any]], dict[str, dict[str, list[dict[str, An
                     "runs": len(rs),
                     "optimum": rs[0]["optimum"],
                     "success": len(hits) / len(rs),
-                    **{f"fitness_{k}": v for k, v in describe(best).items()},
+                    **{f"fitness_{k}": v for k, v in describe(best, maximise=True).items()},
                     "evals_to_optimum_median": statistics.median(hits) if hits else math.nan,
                     "p_vs_ga": mannwhitneyu(best, ga, alternative="two-sided").pvalue if a != "ga" else math.nan,
                 }
