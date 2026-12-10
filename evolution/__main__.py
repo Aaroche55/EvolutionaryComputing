@@ -4,6 +4,8 @@
     python -m evolution train --resume runs/seed1 --generations 200   continue a stopped/finished run
     python -m evolution replay runs/seed1                       watch the best genome so far
     python -m evolution replay runs/seed1 --generation 10       watch the best of generation 10
+    python -m evolution replay runs/seed1 --population          watch the whole latest generation at once
+    python -m evolution replay runs/seed1 --population --generation 10 --top 50   the best 50 of generation 10
     python -m evolution plot runs/seed1                         fitness and clear time -> runs/seed1/progress.png
 
 See rundir.py for the files a run directory holds.
@@ -15,6 +17,8 @@ import argparse
 import os
 from dataclasses import replace
 from pathlib import Path
+
+import numpy as np
 
 from .fitness import FITNESS_FUNCTIONS
 from .ga import Checkpoint, GAConfig, GeneticAlgorithm
@@ -34,7 +38,7 @@ def report(cp: Checkpoint) -> None:
 def train(args: argparse.Namespace) -> None:
     workers = args.workers or os.cpu_count() or 1
     if args.resume:
-        run_dir = RunDir(args.resume)
+        run_dir = RunDir(args.resume, save_populations=not args.no_populations)
         resume = run_dir.load_checkpoint()
         config = run_dir.load_config()
         config = replace(config, workers=workers, generations=args.generations or config.generations)
@@ -54,7 +58,7 @@ def train(args: argparse.Namespace) -> None:
             seed=args.seed,
             workers=workers,
         )
-        run_dir = RunDir(args.out or Path("runs") / f"seed{config.seed}")
+        run_dir = RunDir(args.out or Path("runs") / f"seed{config.seed}", save_populations=not args.no_populations)
         run_dir.start(config)
         resume = None
 
@@ -78,6 +82,9 @@ def replay(args: argparse.Namespace) -> None:
 
     run_dir = RunDir(args.run)
     config = run_dir.load_config()
+    if args.population:
+        replay_population(run_dir, config, args)
+        return
     record = run_dir.best_record(args.generation)
     actions = decode(genome_from_record(record))
     print(
@@ -93,6 +100,30 @@ def replay(args: argparse.Namespace) -> None:
     )
     game.run_full()
     print(game.result())
+
+
+def replay_population(run_dir: RunDir, config: GAConfig, args: argparse.Namespace) -> None:
+    """Play every genome of one generation at once in one window; the generation's best is highlighted."""
+    from gallop.crowd import Crowd
+    from gallop.render import CrowdRenderer
+
+    generation, genomes, fitness = run_dir.load_population(args.generation)
+    order = np.argsort(fitness, kind="stable")  # best first
+    if args.top:
+        order = order[: args.top]
+    print(
+        f"generation {generation}: {len(order)} of {len(genomes)} genomes, "
+        f"fitness best {fitness[order[0]]:.4f}, worst shown {fitness[order[-1]]:.4f}"
+    )
+    crowd = Crowd(
+        [decode(genomes[i]) for i in order], ticks_per_action=config.ticks_per_action, max_time=config.max_time
+    )
+    title = f"{run_dir.path.name} gen {generation}"
+    CrowdRenderer(crowd, speed=args.speed, title=title, highlight=0).run()
+    results = crowd.results()
+    cleared = sum(r.cleared for r in results)
+    died = sum(r.died for r in results)
+    print(f"cleared {cleared}, died {died}, out of time {len(results) - cleared - died}")
 
 
 def plot(args: argparse.Namespace) -> None:
@@ -120,6 +151,11 @@ def main(argv: list[str] | None = None) -> None:
     new.add_argument(
         "--fitness", choices=FITNESS_FUNCTIONS, default="sum", help="fitness function, see fitness.py (default sum)"
     )
+    t.add_argument(
+        "--no-populations",
+        action="store_true",
+        help="don't save every generation's population (replay --population can then show only the latest)",
+    )
     new.add_argument("--seed", type=int, default=0)
     new.add_argument("--out", type=Path, help="run directory (default runs/seed<seed>)")
 
@@ -127,6 +163,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("run", type=Path, help="run directory, e.g. runs/seed1")
     r.add_argument("--generation", type=int, help="best of this generation (default: best so far)")
     r.add_argument("--speed", type=float, default=1.0)
+    r.add_argument("--population", action="store_true", help="play the whole generation at once, one player per genome")
+    r.add_argument("--top", type=int, help="with --population: only the best TOP genomes")
 
     p = sub.add_parser("plot", help="plot fitness and clear time across generations (needs the plot extra)")
     p.add_argument("run", type=Path, help="run directory, e.g. runs/seed1")

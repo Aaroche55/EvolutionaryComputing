@@ -120,6 +120,8 @@ uv run python -m evolution train --generations 100 --seed 1         # new run in
 uv run python -m evolution train --resume runs/seed1 --generations 200   # continue it (after Ctrl-C too)
 uv run python -m evolution replay runs/seed1                        # watch the best genome so far
 uv run python -m evolution replay runs/seed1 --generation 10        # ...or the best of generation 10
+uv run python -m evolution replay runs/seed1 --population           # watch the whole latest generation at once
+uv run python -m evolution replay runs/seed1 --population --generation 10 --top 100   # best 100 of generation 10
 uv run python -m evolution plot runs/seed1                          # fitness + clear time -> runs/seed1/progress.png
 ```
 
@@ -133,6 +135,15 @@ A run directory is updated after every generation:
 | `population_fitness.csv` | every individual of every generation, ranked: fitness, progress, time, cleared, death cause |
 | `best.json`, `best_actions.json` | the best so far; `best_actions.json` also plays with `python -m gallop replay` |
 | `checkpoint.npz` | the latest whole population and RNG state, used by `--resume` |
+| `populations/genNNNN.npz` | every generation's whole population (genomes and fitness), for `replay --population`; `train --no-populations` turns it off |
+
+`replay --population` plays every genome of a generation in one window, each player in its own copy of the
+level, drawn as a faint ghost so the crowd's density shows where the population goes; a dark mark stays where
+each one died. The generation's best is drawn solid with a red outline. The camera follows the furthest
+player still running (Tab: follow the best instead), and the horseshoes and geese shown are that player's.
+Space pauses, Esc quits. It uses the Python engine, which keeps up with real time for about 1,000 players;
+use `--top` for bigger populations. Runs trained before populations were saved can only show their latest
+generation.
 
 Ctrl-C loses at most the generation in progress. A resumed run gives exactly the same results as one that was
 never stopped, and runs are fully determined by `--seed` whatever `--workers` is.
@@ -165,7 +176,8 @@ gallop/
   engine.py      World: deterministic 120 Hz simulation
   fast.py        numba-compiled engine for training: simulate(actions) -> Result
   game.py        Game / Result: the controller API
-  render.py      optional pygame viewer + keyboard controller
+  crowd.py       Crowd: many games played in step, for viewing a whole population
+  render.py      optional pygame viewer (one game or a whole crowd) + keyboard controller
   __main__.py    CLI
   levels/level1.json
 evolution/

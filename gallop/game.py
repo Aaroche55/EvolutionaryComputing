@@ -140,6 +140,22 @@ class Game:
             return self.score
         return None
 
+    def run_tick(self) -> float | None:
+        """Simulate one physics tick, asking func for a new decision when the last one has been held for
+        ticks_per_action ticks. Same run as run_one, a tick at a time (for drawing many games in step).
+        Returns the progress score once the game is over, else None. Don't mix with run_one in one game."""
+        if self.finished:
+            return self.score
+        if self.world.ticks % self.ticks_per_action == 0:
+            try:
+                self.last_action = Action(self.func(self.steps))
+            except IndexError as e:
+                raise GenomeExhausted(self.steps, self.max_steps) from e
+            self.steps += 1
+        assert self.last_action is not None
+        self.world.step(self.last_action)
+        return self.score if self.finished else None
+
     def run_full(self) -> float:
         """Play until the level is cleared, the player dies (end_on_death) or time runs out."""
         while (score := self.run_one()) is None:

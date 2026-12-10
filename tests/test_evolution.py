@@ -404,3 +404,54 @@ def test_clear_times_come_from_clearing_individuals(tmp_path, solution):
     c = load_curves(rd)
     assert c.first_clear == 0
     assert c.fastest_clear[0] == pytest.approx(pop.evaluations[0].result.time)
+
+
+def test_every_generation_population_saved_and_loaded(tmp_path):
+    rd = RunDir(tmp_path)
+    config = small_config(3)
+    rd.start(config)
+    pops = []
+
+    def record(cp):
+        rd.record(cp)
+        pops.append((cp.population.genomes.copy(), cp.population.fitness.copy()))
+
+    GeneticAlgorithm(config).run(on_generation=record)
+    for gen, (genomes, fit) in enumerate(pops):
+        g, loaded, f = rd.load_population(gen)
+        assert g == gen
+        assert np.array_equal(loaded, genomes)
+        assert np.array_equal(f, fit)
+    latest, genomes, _ = rd.load_population()
+    assert latest == 3
+    assert np.array_equal(genomes, pops[-1][0])
+    rd.truncate_to(1)
+    assert sorted(p.name for p in rd.populations_dir.iterdir()) == ["gen0000.npz", "gen0001.npz"]
+    with pytest.raises(KeyError, match=r"generation 2 .* not saved"):
+        rd.load_population(2)
+
+
+def test_populations_can_be_turned_off(tmp_path):
+    rd = RunDir(tmp_path, save_populations=False)
+    rd.start(small_config(3, generations=1))
+    GeneticAlgorithm(small_config(3, generations=1)).run(on_generation=rd.record)
+    assert not rd.populations_dir.exists()
+    assert rd.load_population()[0] == 1  # the latest is still in the checkpoint
+    with pytest.raises(KeyError, match="no generations saved"):
+        rd.load_population(0)
+
+
+def test_cli_replay_population(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pygame")
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    from gallop import render
+
+    run = render.CrowdRenderer.run
+    monkeypatch.setattr(render.CrowdRenderer, "run", lambda self: run(self, hold=False))
+    out = tmp_path / "run"
+    small = ["--population", "10", "--genes", "100", "--max-time", "20", "--workers", "1", "--seed", "4"]
+    cli(["train", "--generations", "1", "--out", str(out), *small])
+    cli(["replay", str(out), "--population", "--generation", "0", "--top", "4", "--speed", "50"])
+    text = capsys.readouterr().out
+    assert "generation 0: 4 of 10 genomes" in text
+    assert "out of time" in text
