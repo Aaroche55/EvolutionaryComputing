@@ -405,3 +405,87 @@ statistics of McGraw and Wong', *Journal of Educational and Behavioral Statistic
 
 [13] Droste, S., Jansen, T. and Wegener, I. (2002) 'On the analysis of the (1+1) evolutionary algorithm',
 *Theoretical Computer Science*, 276(1–2), pp. 51–81.
+
+## Source evaluation
+
+For each reference: how far we can trust it, and why it matters to this project.
+
+**[1] Code Bullet (YouTube)**
+- *Reliability:* low as a technical source. It is entertainment, not peer reviewed, and the code and
+  settings behind the videos aren't documented. We cite it only as inspiration, never for a claim.
+- *Relevance:* it gave us the project idea: a population evolving move lists to beat a game. Our open-loop
+  action-sequence genome comes directly from that.
+
+**[2] Claude Code (AI tool)**
+- *Reliability:* not a source of facts. Its output can be wrong, so we validated it: 120 unit tests, a
+  hand-made solution that must clear the level, Numba checked against the reference engine on 685 games,
+  and seed 6 reproduced exactly.
+- *Relevance:* it wrote much of the code and ran  the experiments, so the spec requires us to
+  declare it.
+
+**[3] Holland (1975)**
+- *Reliability:* high. It is the founding monograph of genetic algorithms, published by a university press and very widely cited. It is old, but the parts we use are still standard.
+- *Relevance:* it is the source of our representation (bitstring genomes) and our crossover (single point).
+
+**[4] Goldberg (1989)**
+- *Reliability:* high. It is the standard GA textbook of its era, very widely cited and still taught. Some
+  of its advice predates later results, so we use it for concepts rather than parameter values.
+- *Relevance:* it gave us the concept of deception, which explained why our sum fitness at first rewarded
+  dying early. Its building-block ideas also motivated the trap benchmark.
+
+**[5] Eiben & Smith (2015)**
+- *Reliability:* high. It is a current (2nd edn) Springer textbook by two leading researchers and is widely
+  used in EC courses.
+- *Relevance:* it is the reference for our operator choices and terminology: (μ+λ) survivor selection,
+  tournament selection, and a mutation rate of 1/L as a starting point.
+
+**[6] Miller & Goldberg (1995)**
+- *Reliability:* high. It is a peer-reviewed journal article. However, its focus is noisy fitness, and our
+  fitness is deterministic, so only its analysis of selection pressure applies to us.
+- *Relevance:* it shows that tournament size sets selection pressure, which is the basis of our k = 3 / 5 / 10
+  tests and the k ablation.
+
+**[7] Togelius, Karakovskiy & Baumgarten (2010)**
+- *Reliability:* high. It is a peer-reviewed IEEE CEC paper by the competition's organisers. It reports one
+  competition's 2009 entrants, so it is a snapshot rather than a controlled comparison.
+- *Relevance:* it is the closest published work to ours (AI agents for a platformer), and the Mario AI
+  benchmark is our candidate external benchmark. Notably, the winning 2009 entry was an A* planner, not an
+  evolved controller.
+
+**[8] Stanley & Miikkulainen (2002)**
+- *Reliability:* high. It is a peer-reviewed article in *Evolutionary Computation* (MIT Press) and one of the
+  most cited papers in neuroevolution.
+- *Relevance:* NEAT evolves reactive neural controllers, which is our future-work route past the main
+  limitation of our open-loop plans: they memorise one level and don't generalise.
+
+**[9] Deb & Goldberg (1993)**
+- *Reliability:* high. It is a peer-reviewed paper in the FOGA proceedings and the standard definition of
+  trap functions.
+- *Relevance:* it defines the deceptive trap benchmark we run (100 blocks of 4 bits), which tests whether
+  crossover combines building blocks.
+
+**[10] Wilcoxon (1945)**
+- *Reliability:* high. It is the original peer-reviewed paper for one of the most widely used
+  non-parametric tests. We use SciPy's implementation (`mannwhitneyu`, the equivalent rank-sum test) rather
+  than our own.
+- *Relevance:* our 30-run results are skewed and include runs with no clear, so we need a test that doesn't
+  assume normality. The spec also names it.
+
+**[11] Holm (1979)**
+- *Reliability:* high. It is a peer-reviewed statistics paper and a standard correction for multiple
+  comparisons.
+- *Relevance:* we compare several settings against the best configuration, so without the correction some
+  "significant" results would be false positives by chance alone.
+
+**[12] Vargha & Delaney (2000)**
+- *Reliability:* high. It is a peer-reviewed journal article, and A12 is the effect size widely recommended
+  for comparing randomised algorithms.
+- *Relevance:* a p-value only says whether two settings differ, while A12 says by how much (e.g. sum vs
+  tiered fitness, A12 = 0.01). That distinguishes a large effect from a merely detectable one.
+
+**[13] Droste, Jansen & Wegener (2002)**
+- *Reliability:* high. It is a peer-reviewed article in *Theoretical Computer Science*, and the result is a
+  mathematical proof rather than an experiment.
+- *Relevance:* it gives the published Θ(n log n) runtime of the (1+1) EA on OneMax, our first comparison
+  with the literature. The comparison is like-for-like, because our hill climber is the same algorithm (1/n
+  bit-flip mutation, ties accepted).
