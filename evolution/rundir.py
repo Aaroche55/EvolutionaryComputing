@@ -8,6 +8,8 @@ A run directory holds:
     best.json                 best individual so far (same fields)
     best_actions.json         its decoded actions, playable with `python -m gallop replay`
     checkpoint.npz            the latest whole population + RNG state, for --resume
+    populations/genNNNN.npz   every generation's whole population (genomes and fitness), for watching a
+                              generation with `python -m evolution replay RUN --population`
 
 Every file is rewritten after each generation, and checkpoint.npz is replaced atomically, so stopping a
 run at any moment (even Ctrl-C mid-generation) loses at most the generation in progress.
@@ -56,8 +58,10 @@ def genome_from_record(record: dict[str, Any]) -> Genome:
 
 
 class RunDir:
-    def __init__(self, path: Path | str):
+    def __init__(self, path: Path | str, save_populations: bool = True):
         self.path = Path(path)
+        self.save_populations = save_populations
+        self.populations_dir = self.path / "populations"
         self.config_file = self.path / "config.json"
         self.history_file = self.path / "history.csv"
         self.bests_file = self.path / "best_per_generation.jsonl"
@@ -75,6 +79,8 @@ class RunDir:
         self.path.mkdir(parents=True, exist_ok=True)
         self.bests_file.unlink(missing_ok=True)
         self.population_file.unlink(missing_ok=True)
+        for f in self._population_files():
+            f.unlink()
         self.save_config(config)
 
     def save_config(self, config: GAConfig) -> None:
@@ -89,6 +95,8 @@ class RunDir:
         self.best_file.write_text(json.dumps(record, indent=2) + "\n")
         self.best_actions_file.write_text(json.dumps(decode(genome)) + "\n")
         self._append_population(cp)
+        if self.save_populations:
+            self.save_population(cp.generation, cp.population)
         with self.history_file.open("w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=[fl.name for fl in fields(GenerationStats)])
             writer.writeheader()
@@ -107,6 +115,24 @@ class RunDir:
             for rank, e in enumerate(ranked):
                 r = e.result
                 writer.writerow([cp.generation, rank, e.fitness, r.progress, r.time, r.cleared, r.death_cause or ""])
+
+    def population_path(self, generation: int) -> Path:
+        return self.populations_dir / f"gen{generation:04d}.npz"
+
+    def _population_files(self) -> list[Path]:
+        return sorted(self.populations_dir.glob("gen*.npz")) if self.populations_dir.exists() else []
+
+    def save_population(self, generation: int, pop: Population) -> None:
+        self.populations_dir.mkdir(exist_ok=True)
+        _write_atomic(
+            self.population_path(generation),
+            lambda f: np.savez_compressed(
+                f,
+                genomes=np.packbits(pop.genomes, axis=1),
+                genome_bits=pop.genomes.shape[1],
+                fitness=pop.fitness,
+            ),
+        )
 
     def save_checkpoint(self, cp: Checkpoint) -> None:
         pop = cp.population
@@ -141,6 +167,22 @@ class RunDir:
             history=[GenerationStats(**s) for s in meta["history"]],
         )
 
+    def load_population(self, generation: int | None = None) -> tuple[int, Genome, np.ndarray]:
+        """(generation, genomes, fitness) of a saved generation's whole population; the latest if None.
+
+        Runs started before populations were saved only have their latest generation (in checkpoint.npz).
+        """
+        if generation is not None and (path := self.population_path(generation)).exists():
+            with np.load(path, allow_pickle=False) as data:
+                genomes = np.unpackbits(data["genomes"], axis=1, count=int(data["genome_bits"]))
+                return generation, genomes, data["fitness"]
+        cp = self.load_checkpoint()
+        if generation is not None and generation != cp.generation:
+            saved = [int(f.stem[3:]) for f in self._population_files()]
+            have = f"saved generations: {saved[0]}..{saved[-1]}" if saved else "no generations saved but the latest"
+            raise KeyError(f"generation {generation} of {self.path} is not saved ({have}, latest {cp.generation})")
+        return cp.generation, cp.population.genomes, cp.population.fitness
+
     def bests(self) -> list[dict[str, Any]]:
         """Best individual of each generation, in order."""
         if not self.bests_file.exists():
@@ -169,6 +211,9 @@ class RunDir:
                 writer = csv.DictWriter(f, fieldnames=POPULATION_COLUMNS)
                 writer.writeheader()
                 writer.writerows(rows)
+        for f in self._population_files():
+            if int(f.stem[3:]) > last_generation:
+                f.unlink()
 
     def best_record(self, generation: int | None = None) -> dict[str, Any]:
         """Best of the given generation, or the best individual of the whole run so far."""

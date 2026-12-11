@@ -2,6 +2,7 @@
 
     python -m evolution.experiment level1        GA settings and baselines on level 1 -> results/level1/
     python -m evolution.experiment bench         OneMax and deceptive trap -> results/bench/
+    python -m evolution.experiment rastrigin     Rastrigin, n = 10 and 20, set up as in a published GA study
     python -m evolution.experiment all
 
 Each (setting, seed) writes one JSON file with a compact trace; existing files are skipped, so an interrupted
@@ -183,75 +184,219 @@ BENCH_PROBLEMS: dict[str, tuple[Callable[[npt.NDArray[np.uint8]], npt.NDArray[np
 BENCH_ALGORITHMS = ("ga", "random", "hillclimb")
 
 
-def run_bench(problem: str, algorithm: str, seed: int) -> dict[str, Any]:
-    """The level 1 GA's operators on a bitstring problem, against random search and a (1+1) hill climber.
+class _Tracker:
+    """Counts evaluations and keeps the best score so far (maximised) and the evaluation that first reached target."""
 
-    Fitness is maximised here; the GA culls on -fitness, so it is the same minimising algorithm as on level 1.
-    """
-    f, n_bits = BENCH_PROBLEMS[problem]
-    rng = np.random.default_rng(seed)
+    def __init__(self, budget: int, target: float):
+        self.budget, self.target = budget, target
+        self.evals, self.best, self.hit = 0, -math.inf, None
+        self.trace: dict[str, list[float]] = {"evaluations": [], "best": []}
+
+    @property
+    def done(self) -> bool:
+        return self.evals >= self.budget or self.hit is not None
+
+    def record(self, scores: npt.ArrayLike) -> None:
+        for s in np.asarray(scores).tolist():  # one at a time so the evaluation that first hits the target is exact
+            self.evals += 1
+            self.best = max(self.best, s)
+            if self.hit is None and self.best >= self.target:
+                self.hit = self.evals
+        self.trace["evaluations"].append(self.evals)
+        self.trace["best"].append(self.best)
+
+
+def _search(
+    f: Callable[[npt.NDArray[np.uint8]], npt.NDArray[Any]],
+    n_bits: int,
+    algorithm: str,
+    rng: np.random.Generator,
+    t: _Tracker,
+    population_size: int = BENCH_GA["population_size"],
+    tournament_size: int = BENCH_GA["tournament_size"],
+    mutate: Callable[[npt.NDArray[np.uint8], float, np.random.Generator], None] = bit_flip_mutation,
+) -> None:
+    """Maximise f over bitstrings of n_bits until t is done: the level 1 GA's operators (mutation 1/L), random
+    search, or a (1+1) bit-flip hill climber that accepts ties. The GA culls on -fitness, so it is the same
+    minimising algorithm as on level 1. `mutate` replaces the GA's bit-flip mutation (called once a generation)."""
     rate = 1 / n_bits
-    optimum = n_bits
-    evals, best, hit = 0, -1, None
-    trace: dict[str, list[float]] = {"evaluations": [], "best": []}
-
-    def record(scores: npt.NDArray[np.int64]) -> None:
-        nonlocal evals, best, hit
-        for s in scores.tolist():  # one at a time so the evaluation that first hits the optimum is exact
-            evals += 1
-            best = max(best, s)
-            if hit is None and best == optimum:
-                hit = evals
-        trace["evaluations"].append(evals)
-        trace["best"].append(best)
-
     if algorithm == "ga":
-        n = BENCH_GA["population_size"]
+        n = population_size
         pop = rng.integers(0, 2, size=(n, n_bits), dtype=np.uint8)
         fit = f(pop)
-        record(fit)
-        while evals < BENCH_BUDGET and hit is None:
+        t.record(fit)
+        while not t.done:
             kids = []
             for _ in range(n // 2):
                 i, j = rng.choice(n, size=2, replace=False)
                 kids.extend(single_point_crossover(pop[i], pop[j], rng))
             children = np.stack(kids)
-            bit_flip_mutation(children, rate, rng)
+            mutate(children, rate, rng)
             child_fit = f(children)
-            record(child_fit)
+            t.record(child_fit)
             pool, pool_fit = np.concatenate((pop, children)), np.concatenate((fit, child_fit))
-            keep = negative_tournament_cull(-pool_fit.astype(np.float64), n, BENCH_GA["tournament_size"], rng)
+            keep = negative_tournament_cull(-pool_fit.astype(np.float64), n, tournament_size, rng)
             pop, fit = pool[keep], pool_fit[keep]
     elif algorithm == "random":
-        while evals < BENCH_BUDGET and hit is None:
-            record(f(rng.integers(0, 2, size=(TRACE_EVERY, n_bits), dtype=np.uint8)))
+        while not t.done:
+            t.record(f(rng.integers(0, 2, size=(TRACE_EVERY, n_bits), dtype=np.uint8)))
     elif algorithm == "hillclimb":
         x = rng.integers(0, 2, size=n_bits, dtype=np.uint8)
-        fx = int(f(x[None])[0])
-        record(np.array([fx]))
-        while evals < BENCH_BUDGET and hit is None:
+        fx = f(x[None])[0].item()
+        t.record([fx])
+        while not t.done:
             batch = []
             for _ in range(TRACE_EVERY):
                 y = x.copy()
                 bit_flip_mutation(y[None], rate, rng)
-                fy = int(f(y[None])[0])
+                fy = f(y[None])[0].item()
                 batch.append(fy)
                 if fy >= fx:
                     x, fx = y, fy
-            record(np.array(batch))
+            t.record(batch)
     else:
         raise ValueError(algorithm)
+
+
+def run_bench(problem: str, algorithm: str, seed: int) -> dict[str, Any]:
+    """The level 1 GA's operators on a bitstring problem, against random search and a (1+1) hill climber."""
+    f, n_bits = BENCH_PROBLEMS[problem]
+    t = _Tracker(BENCH_BUDGET, target=n_bits)
+    _search(f, n_bits, algorithm, np.random.default_rng(seed), t)
     return {
         "problem": problem,
         "setting": algorithm,
         "seed": seed,
         "bits": n_bits,
-        "optimum": optimum,
+        "optimum": n_bits,
         "budget": BENCH_BUDGET,
-        "best": best,
-        "solved": hit is not None,
-        "evals_to_optimum": hit,
-        "trace": trace,
+        "best": t.best,
+        "solved": t.hit is not None,
+        "evals_to_optimum": t.hit,
+        "trace": t.trace,
+    }
+
+
+# ---------- Rastrigin: an external benchmark with published results
+#
+# Set up as in Mayer and Lobet's GA paper (Table 1, function 8, and Tables 4-5): x_i in [-5.12, 5.12] coded on
+# 12 bits (step 10.24 / 4096 = 0.0025), Gray-decoded; each run shifts every variable's domain by a random whole
+# number of steps within [-0.5, 0.5] so the optimum stays on the grid but the coding of x = 0 changes; success is
+# f <= 1e-4, which on this grid means hitting x = 0 exactly (the nearest other point scores 0.0012); budget
+# 10000 * n evaluations, their cap.
+
+RASTRIGIN_DIMS = (10, 20)
+RASTRIGIN_BITS = 12
+RASTRIGIN_STEP = 10.24 / 2**RASTRIGIN_BITS
+RASTRIGIN_MAX_SHIFT = round(0.5 / RASTRIGIN_STEP)  # 200 steps
+RASTRIGIN_TARGET = 1e-4
+RASTRIGIN_EVALS_PER_DIM = 10_000
+RASTRIGIN_SEEDS = range(1, 101)  # the paper ran 100 per function; seeds 1-30 are the same as everywhere else
+# setting -> (algorithm, Gray coding, population size, shifted-Gray mutation)
+RASTRIGIN_SETTINGS: dict[str, tuple[str, bool, int, bool]] = {
+    "ga": ("ga", True, BENCH_GA["population_size"], False),
+    "ga_shifted": ("ga", True, BENCH_GA["population_size"], True),  # the paper's mutation, nothing else changed
+    "ga_binary": ("ga", False, BENCH_GA["population_size"], False),
+    "ga_pop50": ("ga", True, 50, False),  # the paper's population size
+    "random": ("random", True, 0, False),
+    "hillclimb": ("hillclimb", True, 0, False),
+}
+_GENE_PLACES = 1 << np.arange(RASTRIGIN_BITS - 1, -1, -1)
+
+
+def gray_to_binary(bits: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
+    """Reflected Gray code -> plain binary along the last axis (most significant bit first)."""
+    return np.bitwise_xor.accumulate(bits, axis=-1)
+
+
+def binary_to_gray(bits: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
+    """Plain binary -> reflected Gray code along the last axis (most significant bit first)."""
+    out = bits.copy()
+    out[..., 1:] ^= bits[..., :-1]
+    return out
+
+
+def _bits_of(values: npt.NDArray[np.int64], n_bits: int) -> npt.NDArray[np.uint8]:
+    return ((values[..., None] >> np.arange(n_bits - 1, -1, -1)) & 1).astype(np.uint8)
+
+
+def shifted_gray_mutation(
+    n_genes: int, gene_bits: int
+) -> Callable[[npt.NDArray[np.uint8], float, np.random.Generator], None]:
+    """Mayer and Lobet's mutation (their Appendix B): bit flips applied to a randomly shifted Gray code.
+
+    Each call (one per generation) draws a shift s in [0, 2^bits) per gene, the same for every individual. A gene
+    holding value v (Gray-coded) is re-coded as gray((v + s) mod 2^bits), its bits are flipped with the usual
+    rate, and the result is decoded and shifted back. A single flip can then move a value to places the plain
+    Gray code needs several flips to reach, which changes from one generation to the next.
+    """
+    size = 2**gene_bits
+    places = 1 << np.arange(gene_bits - 1, -1, -1)
+
+    def mutate(genomes: npt.NDArray[np.uint8], rate: float, rng: np.random.Generator) -> None:
+        shift = rng.integers(0, size, size=n_genes)
+        genes = genomes.reshape(len(genomes), n_genes, gene_bits)
+        values = gray_to_binary(genes).astype(np.int64) @ places
+        coded = binary_to_gray(_bits_of((values + shift) % size, gene_bits))
+        bit_flip_mutation(coded, rate, rng)
+        back = (gray_to_binary(coded).astype(np.int64) @ places - shift) % size
+        genomes[:] = binary_to_gray(_bits_of(back, gene_bits)).reshape(genomes.shape)
+
+    return mutate
+
+
+def rastrigin(x: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """f(x) = 10 n + sum(x_i^2 - 10 cos(2 pi x_i)), minimised; f(0) = 0."""
+    return 10 * x.shape[-1] + (x**2 - 10 * np.cos(2 * np.pi * x)).sum(axis=-1)
+
+
+def rastrigin_decoder(
+    n: int, shift: npt.NDArray[np.int64], gray: bool = True
+) -> Callable[[npt.NDArray[np.uint8]], npt.NDArray[np.float64]]:
+    """Bits (..., n * 12) -> x (..., n): x_i = (gene_i + shift_i - 2048) * step, so x_i = 0 at gene 2048 - shift_i."""
+
+    def decode(bits: npt.NDArray[np.uint8]) -> npt.NDArray[np.float64]:
+        genes = bits.reshape(*bits.shape[:-1], n, RASTRIGIN_BITS)
+        if gray:
+            genes = gray_to_binary(genes)
+        values = genes.astype(np.int64) @ _GENE_PLACES
+        steps = values + shift - 2 ** (RASTRIGIN_BITS - 1)
+        return np.asarray(steps * RASTRIGIN_STEP, dtype=np.float64)
+
+    return decode
+
+
+def rastrigin_shift(n: int, seed: int) -> npt.NDArray[np.int64]:
+    """The run's domain shift, in steps; it depends only on (n, seed), so every setting gets the same instances."""
+    return np.random.default_rng([n, seed]).integers(-RASTRIGIN_MAX_SHIFT, RASTRIGIN_MAX_SHIFT + 1, size=n)
+
+
+def run_rastrigin(n: int, setting: str, seed: int) -> dict[str, Any]:
+    algorithm, gray, population, shifted = RASTRIGIN_SETTINGS[setting]
+    shift = rastrigin_shift(n, seed)
+    decode = rastrigin_decoder(n, shift, gray)
+    budget = RASTRIGIN_EVALS_PER_DIM * n
+    t = _Tracker(budget, target=-RASTRIGIN_TARGET)
+    ga: dict[str, Any] = {"population_size": population} if algorithm == "ga" else {}
+    if shifted:
+        ga["mutate"] = shifted_gray_mutation(n, RASTRIGIN_BITS)
+    _search(lambda bits: -rastrigin(decode(bits)), n * RASTRIGIN_BITS, algorithm, np.random.default_rng(seed), t, **ga)
+    return {
+        "problem": f"rastrigin{n}",
+        "setting": setting,
+        "seed": seed,
+        "dims": n,
+        "bits": n * RASTRIGIN_BITS,
+        "gray": gray,
+        "shifted_gray_mutation": shifted,
+        "population_size": population or None,
+        "shift": shift.tolist(),
+        "budget": budget,
+        "best_f": -t.best,
+        "solved": t.hit is not None,
+        "evals_to_target": t.hit,
+        "evaluations": t.evals,
+        "trace": {"evaluations": t.trace["evaluations"], "best_f": [-b for b in t.trace["best"]]},
     }
 
 
@@ -264,6 +409,8 @@ def _job(kind: str, args: tuple[Any, ...], out: str) -> str:
         data = run_level1_ga(*args)
     elif kind == "baseline":
         data = run_level1_baseline(*args)
+    elif kind == "rastrigin":
+        data = run_rastrigin(*args)
     else:
         data = run_bench(*args)
     data["seconds"] = time.time() - start
@@ -285,12 +432,17 @@ def jobs(which: str) -> list[tuple[str, tuple[Any, ...], Path]]:
         for p in BENCH_PROBLEMS:
             for a in BENCH_ALGORITHMS:
                 out += [("bench", (p, a, s), RESULTS / "bench" / p / a / f"seed{s}.json") for s in SEEDS]
+    if which in ("rastrigin", "all"):
+        for n in RASTRIGIN_DIMS:
+            for name in RASTRIGIN_SETTINGS:
+                d = RESULTS / "rastrigin" / f"n{n}" / name
+                out += [("rastrigin", (n, name, s), d / f"seed{s}.json") for s in RASTRIGIN_SEEDS]
     return out
 
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="evolution.experiment")
-    ap.add_argument("which", choices=("level1", "bench", "all"))
+    ap.add_argument("which", choices=("level1", "bench", "rastrigin", "all"))
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     args = ap.parse_args(argv)
     todo = [(k, a, p) for k, a, p in jobs(args.which) if not p.exists()]

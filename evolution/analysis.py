@@ -18,9 +18,17 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.stats import mannwhitneyu
+from scipy.stats import fisher_exact, mannwhitneyu
 
-from .experiment import BENCH_ALGORITHMS, BENCH_PROBLEMS, LEVEL1_BASELINES, LEVEL1_GA, RESULTS
+from .experiment import (
+    BENCH_ALGORITHMS,
+    BENCH_PROBLEMS,
+    LEVEL1_BASELINES,
+    LEVEL1_GA,
+    RASTRIGIN_DIMS,
+    RASTRIGIN_SETTINGS,
+    RESULTS,
+)
 
 LABELS = {
     "best": "Best (pop 2000, k 5, 400 genes, 5/L, tiered)",
@@ -307,6 +315,155 @@ def plot_bench(runs: dict[str, dict[str, list[dict[str, Any]]]], out: Path) -> N
     plt.close(fig)
 
 
+# ---------- Rastrigin
+
+RASTRIGIN_LABELS = {
+    "ga": "GA (pop 200, Gray)",
+    "ga_shifted": "GA + shifted-Gray mutation",
+    "ga_binary": "GA, plain binary",
+    "ga_pop50": "GA, pop 50",
+    "random": "Random search",
+    "hillclimb": "Hill climber (1+1)",
+}
+# Mayer and Lobet, Rastrigin (function 8), target 1e-4, 100 runs each: n -> (P, <n_eval>, <n*_eval>).
+PUBLISHED_RUNS = 100
+# Their GA adds a quadratic local optimisation and mutation on randomly shifted Gray codes (Tables 4 and 5);
+# CMA-ES with population 50 (Table 6, n = 20 only).
+PUBLISHED = {
+    "GA + local optimisation + shifted Gray": {10: (0.94, 7800, 7264), 20: (0.97, 18950, 18269)},
+    "CMA-ES (pop 50)": {20: (0.0, None, None)},
+}
+
+
+def wilson(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson score interval for a success rate."""
+    p = successes / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def rastrigin() -> tuple[list[dict[str, Any]], dict[int, dict[str, list[dict[str, Any]]]]]:
+    runs = {n: {s: load(RESULTS / "rastrigin" / f"n{n}" / s) for s in RASTRIGIN_SETTINGS} for n in RASTRIGIN_DIMS}
+    rows = []
+    for n, by_setting in runs.items():
+        ga = [r["best_f"] for r in by_setting["ga"]]
+        for s, rs in by_setting.items():
+            if not rs:
+                continue
+            f = [r["best_f"] for r in rs]
+            hits = [r["evals_to_target"] for r in rs if r["solved"]]
+            spent = sum(r["evals_to_target"] if r["solved"] else r["evaluations"] for r in rs)
+            low, high = wilson(len(hits), len(rs))
+            published = PUBLISHED["GA + local optimisation + shifted Gray"][n][0]
+            k = round(published * PUBLISHED_RUNS)
+            table = [[len(hits), len(rs) - len(hits)], [k, PUBLISHED_RUNS - k]]
+            rows.append(
+                {
+                    "dims": n,
+                    "setting": s,
+                    "runs": len(rs),
+                    "success": len(hits) / len(rs),
+                    "success_ci_low": low,
+                    "success_ci_high": high,
+                    # Fisher's exact test: our success count against the published GA's
+                    "p_success_vs_published": fisher_exact(table).pvalue,
+                    **{f"f_{k}": v for k, v in describe(f).items()},
+                    # the paper's measures: all evaluations spent before the target, failed runs included, per
+                    # success; and the mean over successful runs only
+                    "n_eval": spent / len(hits) if hits else math.nan,
+                    "n_eval_success": statistics.fmean(hits) if hits else math.nan,
+                    "a12_vs_ga": a12(ga, f) if s != "ga" else math.nan,
+                    "p_vs_ga": mannwhitneyu(f, ga, alternative="two-sided").pvalue if s != "ga" else math.nan,
+                }
+            )
+    return rows, runs
+
+
+def plot_rastrigin(runs: dict[int, dict[str, list[dict[str, Any]]]], out: Path) -> None:
+    fig, axes = plt.subplots(1, len(runs), figsize=(6 * len(runs), 3.4))
+    colours = {
+        "ga": BLUE,
+        "ga_shifted": "#7a4fd1",
+        "ga_binary": INK2,
+        "ga_pop50": MUTED,
+        "random": ORANGE,
+        "hillclimb": AQUA,
+    }
+    for ax, (n, by_setting) in zip(np.atleast_1d(axes), runs.items(), strict=True):
+        budget = by_setting["ga"][0]["budget"]
+        grid = np.linspace(0, budget, 300)
+        for s, rs in by_setting.items():
+            if s == "random":  # far off the scale (f > 35); stated in the title instead
+                continue
+            # a run that hit the target stops; carry its last value forward
+            ys = np.array([np.interp(grid, r["trace"]["evaluations"], r["trace"]["best_f"], left=np.nan) for r in rs])
+            ax.fill_between(
+                grid / 1e3,
+                np.nanpercentile(ys, 25, axis=0),
+                np.nanpercentile(ys, 75, axis=0),
+                color=colours[s],
+                alpha=0.12,
+                lw=0,
+            )
+            ax.plot(grid / 1e3, np.nanmedian(ys, axis=0), color=colours[s], lw=2, label=RASTRIGIN_LABELS[s])
+        ax.set_ylim(0, 8 if n == 10 else 20)
+        ax.set_title(f"Rastrigin, n = {n} ({n * 12} bits)", loc="left")
+        ax.set_xlabel("Evaluations (thousands)")
+        ax.set_ylabel("Best f so far (optimum 0)")
+    np.atleast_1d(axes)[0].legend(loc="upper right")
+    fig.suptitle(
+        "Rastrigin: median and interquartile range over 100 seeds (random search, f > 35, not shown)",
+        x=0.01,
+        ha="left",
+        fontweight="bold",
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    fig.savefig(out, dpi=160)
+    plt.close(fig)
+
+
+def rastrigin_summary(rows: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Rastrigin (external benchmark)",
+        "",
+        "Set up as in Mayer and Lobet's GA study (function 8): x_i in [-5.12, 5.12] on 12 Gray-coded bits, the",
+        "domain shifted by a random number of grid steps in [-0.5, 0.5] per run, success = f <= 1e-4 (on this grid,",
+        "x = 0 exactly), budget 10,000 n evaluations. GA: the level 1 operators, k = 5, mutation 1/L. 100 seeds",
+        "per setting, as the paper ran 100; seeds 1-30 are the ones used everywhere else. Shifted-Gray mutation:",
+        "the paper's mutation (their Appendix B) in place of ours, with nothing else changed.",
+        "Solved: count, then the 95% Wilson interval for the success rate. p vs published = Fisher's exact test",
+        "of the success count against the published GA's (94/100 at n = 10, 97/100 at n = 20).",
+        "n_eval = evaluations spent before the target, failed runs included, per success (the paper's measure);",
+        "n*_eval = mean over successful runs. A12 = probability a GA run ends lower than a run of the setting.",
+        "p = two-sided Wilcoxon rank-sum on final f vs the GA (uncorrected).",
+        "",
+        "| n | Setting | Solved | p vs published | Best f | Worst f | Mean | Median | Std | n_eval | n*_eval | A12 "
+        "| p vs GA |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        lines.append(
+            f"| {r['dims']} | {RASTRIGIN_LABELS[r['setting']]} | {r['success'] * r['runs']:.0f}/{r['runs']} "
+            f"({r['success_ci_low']:.0%}-{r['success_ci_high']:.0%}) | {_p(r['p_success_vs_published'])} | "
+            f"{_f(r['f_best'], '.3f')} | {_f(r['f_worst'], '.3f')} | {_f(r['f_mean'], '.3f')} | "
+            f"{_f(r['f_median'], '.3f')} | {_f(r['f_std'], '.3f')} | {_f(r['n_eval'], ',.0f')} | "
+            f"{_f(r['n_eval_success'], ',.0f')} | {_f(r['a12_vs_ga'])} | {_p(r['p_vs_ga'])} |"
+        )
+    lines += [
+        "",
+        "Published (Mayer and Lobet, 100 runs each, same encoding, shift, target and cap):",
+        "",
+        "| n | Algorithm | Success | n_eval | n*_eval |",
+        "|---|---|---|---|---|",
+    ]
+    for name, by_n in PUBLISHED.items():
+        for n, (p, ne, ns) in by_n.items():
+            lines.append(f"| {n} | {name} | {p:.0%} | {_f(ne, ',.0f')} | {_f(ns, ',.0f')} |")
+    lines += ["", "![Rastrigin](rastrigin.png)", ""]
+    return lines
+
+
 # ---------- output
 
 
@@ -317,7 +474,7 @@ def write_csv(rows: list[dict[str, Any]], path: Path) -> None:
         w.writerows(rows)
 
 
-def _f(v: float, spec: str = ".2f") -> str:
+def _f(v: float | None, spec: str = ".2f") -> str:
     return "-" if v is None or (isinstance(v, float) and math.isnan(v)) else format(v, spec)
 
 
@@ -327,7 +484,7 @@ def _p(v: float) -> str:
     return "< 0.001" if v < 0.001 else f"{v:.3f}"
 
 
-def summary(l1: list[dict[str, Any]], bn: list[dict[str, Any]]) -> str:
+def summary(l1: list[dict[str, Any]], bn: list[dict[str, Any]], ra: list[dict[str, Any]]) -> str:
     lines = [
         "# Assignment 2 experiments",
         "",
@@ -370,6 +527,8 @@ def summary(l1: list[dict[str, Any]], bn: list[dict[str, Any]]) -> str:
             f"{_f(r['evals_to_optimum_median'], ',.0f')} | {_p(r['p_vs_ga'])} |"
         )
     lines += ["", "![Benchmarks](bench.png)", ""]
+    if ra:
+        lines += rastrigin_summary(ra)
     return "\n".join(lines)
 
 
@@ -383,7 +542,11 @@ def main() -> None:
     bn_rows, bn_runs = bench()
     write_csv(bn_rows, RESULTS / "bench_summary.csv")
     plot_bench(bn_runs, RESULTS / "bench.png")
-    (RESULTS / "summary.md").write_text(summary(l1_rows, bn_rows))
+    ra_rows, ra_runs = rastrigin()
+    if ra_rows:
+        write_csv(ra_rows, RESULTS / "rastrigin_summary.csv")
+        plot_rastrigin(ra_runs, RESULTS / "rastrigin.png")
+    (RESULTS / "summary.md").write_text(summary(l1_rows, bn_rows, ra_rows))
     print((RESULTS / "summary.md").read_text())
 
 

@@ -31,7 +31,8 @@ gallop/                 the game
   engine.py               World: deterministic 120 Hz simulation (the reference engine)
   fast.py                 the same engine compiled with Numba (~150x faster), used for training
   game.py                 Game / Result: the controller API
-  render.py               optional pygame viewer + keyboard controller
+  crowd.py                Crowd: many games played in step, for watching a whole population
+  render.py               optional pygame viewer (one game or a whole generation) + keyboard controller
   __main__.py             CLI: play, replay, bench
   levels/level1.json
 evolution/              the genetic algorithm
@@ -41,12 +42,12 @@ evolution/              the genetic algorithm
   ga.py                   GAConfig and the generation loop
   rundir.py               saving/loading run directories and checkpoints
   plot.py                 fitness and clear-time plots for one run (needs the plot extra)
-  experiment.py           30-seed experiments: level 1 ablations, baselines, OneMax and deceptive trap
-  analysis.py             statistics, Wilcoxon tests and charts for the experiments (needs the plot extra)
+  experiment.py           seeded experiments: level 1 ablations, baselines, OneMax, deceptive trap, Rastrigin
+  analysis.py             statistics, significance tests and charts for the experiments (needs the plot extra)
   __main__.py             CLI: train, resume, replay, plot
-results/                the 30-seed experiment results (one JSON per run), summaries and charts
+results/                the experiment results (one JSON per run), summaries and charts
 tests/                  unit tests: level, schema, physics, Numba vs reference engine, Game API,
-                        every GA operator, benchmark functions and experiment settings
+                        every GA operator, benchmark functions and experiment settings, the crowd viewer
   data/level1_solution.json   hand-made action list that clears level 1 in 20.46 s
 og_game/                the original HTML/JavaScript game
 journal.md              research and design journal
@@ -64,7 +65,7 @@ project spec/           assignment specifications
 | pydantic | ≥ 2.14.4 | level file validation |
 | pygame-ce *(extra `render`)* | ≥ 2.5 | viewer for playing and replaying runs |
 | matplotlib *(extra `plot`)* | ≥ 3.11.2 | plots and experiment charts |
-| SciPy *(extra `plot`)* | ≥ 1.17.1 | Wilcoxon rank-sum tests in `evolution/analysis.py` |
+| SciPy *(extra `plot`)* | ≥ 1.17.1 | Wilcoxon rank-sum and Fisher's exact tests in `evolution/analysis.py` |
 | pytest, ruff, ty *(dev group)* | ≥ 8, ≥ 0.17.6, ≥ 0.0.108 | tests, lint/format, type checking |
 
 `uv.lock` pins the exact version of every package, so `uv sync` installs the same environment on any
@@ -82,7 +83,7 @@ statistical tests.
 
 ```sh
 uv sync --all-extras       # dependencies, pygame-ce viewer, matplotlib + SciPy, dev tools
-uv run pytest              # run the tests (120; all pass with --all-extras)
+uv run pytest              # run the tests (144; all pass with --all-extras)
 ```
 
 There is no other build step. Numba compiles the engine the first time it is used in a process, which takes a
@@ -101,6 +102,8 @@ uv run python -m evolution train --generations 100 --seed 1              # new r
 uv run python -m evolution train --resume runs/seed1 --generations 200   # continue it (after Ctrl-C too)
 uv run python -m evolution replay runs/seed1                             # watch the best genome so far
 uv run python -m evolution replay runs/seed1 --generation 10             # ...or the best of generation 10
+uv run python -m evolution replay runs/seed1 --population                # the whole latest generation at once
+uv run python -m evolution replay runs/seed1 --population --generation 10 --top 100   # best 100 of generation 10
 uv run python -m evolution plot runs/seed1                               # plots -> runs/seed1/progress.png
 ```
 
@@ -118,6 +121,14 @@ population 2000, 100 generations take about 12 s on 12 cores.
 
 Ctrl-C during training loses at most the generation in progress. A resumed run gives exactly the same
 results as one that was never stopped.
+
+`replay --population` plays every genome of a generation in one window, each player in its own copy of the
+level, drawn as a faint ghost so the crowd's density shows where the population goes; a dark mark stays where
+each one died. The generation's best is drawn solid with a red outline. The camera follows the furthest
+player still running (Tab: follow the best instead), and the horseshoes and geese shown are that player's.
+Space pauses, Esc quits. It uses the reference engine, which keeps up with real time for about 1,000 players;
+use `--top` for bigger populations. Training saves every generation's population for this
+(`train --no-populations` turns it off); runs trained before that can only show their latest generation.
 
 ## Configuration
 
@@ -200,17 +211,20 @@ The journal (2026-12-04) discusses what these results mean for the design.
 ```sh
 uv run python -m evolution.experiment level1      # level 1 settings and baselines -> results/level1/
 uv run python -m evolution.experiment bench       # OneMax and trap -> results/bench/
-uv run python -m evolution.experiment all         # both; --workers N sets the parallel runs (default: all cores)
+uv run python -m evolution.experiment rastrigin   # Rastrigin, n = 10 and 20 -> results/rastrigin/
+uv run python -m evolution.experiment all         # all three; --workers N sets the parallel runs (default: all cores)
 uv run python -m evolution.analysis               # statistics and charts -> results/summary.md, *.csv, *.png
 ```
 
 Each run uses one process and runs are spread across cores. A run whose JSON file already exists is skipped,
 so a stopped batch resumes, and **with the committed `results/` in place nothing is re-run**: move or delete
-`results/level1` or `results/bench` to reproduce them from scratch. The level 1 batch is 270 runs and about
-16.5 CPU-hours (roughly 1.5 hours on 12 cores); the benchmarks take a few minutes. Every run is determined
+`results/level1`, `results/bench` or `results/rastrigin` to reproduce them from scratch. The level 1 batch is 270 runs and about
+16.5 CPU-hours (roughly 1.5 hours on 12 cores); the benchmarks take a few minutes, and the Rastrigin batch
+(1,200 runs) about half a CPU-hour. Every run is determined
 by its setting and seed, so a re-run gives identical files apart from the timing field (`seconds`).
 
-The experiment settings are defined in `evolution/experiment.py` (`BEST`, `LEVEL1_GA`, `BENCH_GA`). Any level 1
+The experiment settings are defined in `evolution/experiment.py` (`BEST`, `LEVEL1_GA`, `BENCH_GA`,
+`RASTRIGIN_SETTINGS`). Any level 1
 setting can also be run as a normal training run, for example the best sum-fitness run:
 
 ```sh
@@ -253,10 +267,28 @@ uv run python -m evolution train --seed 6 --tournament-size 5 --fitness tiered -
 
 Each run's results are in `runs/seed<N>/`.
 
-### Still to do
+### Rastrigin (external benchmark)
 
-*[TODO: the external benchmark with published results (Rastrigin or Mario AI, as planned in Assignment 01),
-with its commands and seeds, once chosen and implemented.]*
+Set up as in Mayer and Lobet's GA study (2019, function 8), so our GA can be compared with their published
+results: 12 Gray-coded bits per variable on [-5.12, 5.12], the domain shifted by a random number of grid steps
+in [-0.5, 0.5] per run, success = f ≤ 1e-4 (on this grid, x = 0 exactly), 10,000·n evaluations, n = 10 and 20.
+**Seeds 1–100** per setting, as the paper ran 100; seeds 1–30 are the ones used everywhere else. The GA uses
+the level 1 operators (population 200, k = 5, mutation 1/L). Shifted-Gray is the paper's mutation (their
+Appendix B) in place of ours, with nothing else changed.
+
+| Setting | n = 10 solved | n = 20 solved |
+|---|---|---|
+| GA (population 200, Gray) | 27/100 | 0/100 |
+| GA + shifted-Gray mutation | **100/100** | **100/100** |
+| GA, plain binary | 1/100 | 0/100 |
+| GA, population 50 | 3/100 | 0/100 |
+| Hill climber (1+1) / random search | 0/100 | 0/100 |
+| *Published GA (local optimisation + shifted Gray)* | *94%* | *97%* |
+| *Published CMA-ES (population 50)* | – | *0%* |
+
+With the paper's mutation our GA succeeds at least as often as the published GA (Fisher's exact test:
+p = 0.029 at n = 10, p = 0.246 at n = 20) but uses about 3–3.5× more evaluations per success (27,400 vs 7,800
+at n = 10; 55,348 vs 18,950 at n = 20); we do not have their local-optimisation step.
 
 ## Interpreting the output
 
@@ -288,6 +320,7 @@ a negative fitness is a clear and its magnitude is the points collected.
 | `population_fitness.csv` | every individual of every generation, ranked: fitness, progress, time, cleared, death cause |
 | `best.json`, `best_actions.json` | the best so far; `best_actions.json` also plays with `python -m gallop replay` |
 | `checkpoint.npz` | the latest whole population and RNG state, used by `--resume` |
+| `populations/genNNNN.npz` | every generation's whole population (genomes and fitness), for `replay --population` |
 | `progress.png` | written by `plot` |
 
 **Plot.** `plot` draws two panels over generations: fitness (best and mean, with the population's
@@ -296,7 +329,8 @@ generation of the first clear marked). A flat best line with the median closing 
 population has converged on one route.
 
 **Replay.** `replay` plays the best genome in the pygame viewer and prints its `Result` (progress, cleared,
-death cause, time, horseshoes, geese stomped).
+death cause, time, horseshoes, geese stomped). `replay --population` plays a whole generation at once (see
+[Running](#running)) and prints how many cleared, died and ran out of time.
 
 ### Experiments
 
@@ -311,6 +345,9 @@ death cause, time, horseshoes, geese stomped).
 | `results/level1_convergence.png` | fastest clear against games played (median and interquartile range), each setting against the best config |
 | `results/level1_first_clear.png` | how many of the 30 runs have found a clear, against games played |
 | `results/bench.png` | OneMax and trap convergence for the GA and both baselines |
+| `results/rastrigin/n<10\|20>/<setting>/seed<N>.json` | one Rastrigin run: `shift`, `budget`, `best_f`, `solved`, `evals_to_target`, `trace` |
+| `results/rastrigin_summary.csv` | per n and setting: success rate with its 95% Wilson interval, Fisher's exact p against the published GA, best/worst/mean/median/std f, evaluations per success, A12 and p against the GA |
+| `results/rastrigin.png` | Rastrigin convergence (median best f against evaluations, with the interquartile range), n = 10 and 20; random search is off the scale and left out |
 
 **Reading the statistics.** p is a two-sided Wilcoxon rank-sum (Mann–Whitney U) test against the best
 configuration; a run with no clear ranks below any clear. p-values are Holm-corrected for the eight
