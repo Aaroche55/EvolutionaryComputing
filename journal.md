@@ -111,7 +111,7 @@ tick in pure Python, 15–30 ms per game); the GA operators are negligible. Game
 already ran in parallel on all 12 cores, so the remaining lever was the speed of a single game.
 
 **Numba (adopted).** `gallop/fast.py` is a line-by-line translation of the engine into plain variables and
-numpy arrays, compiled to machine code with Numba. It uses the same float64 arithmetic in the same order, so
+NumPy [19] arrays, compiled to machine code with Numba [20]. It uses the same float64 arithmetic in the same order, so
 results are bit-identical to the reference engine. We checked this on 685 games covering clears, falls,
 goose deaths, stomps, timeouts and respawns, and by re-running seed 6 for 100 generations, which reproduced
 the original history exactly. One game now takes about 0.1 ms (≈150× faster), and 100 generations at
@@ -119,9 +119,9 @@ population 2000 take about 12 s instead of about 10 minutes. The cost is that th
 twice; equivalence tests catch any drift between the two. The Python engine remains the reference, used for
 replay and rendering.
 
-**GPU (tried, rejected).** We also wrote a batched PyTorch engine (`gallop/gpu.py`, on the `gpu-engine`
+**GPU (tried, rejected).** We also wrote a batched PyTorch [23] engine (`gallop/gpu.py`, on the `gpu-engine`
 branch) that advances every game of a population one tick at a time, with each `if` of the engine turned
-into a mask. It runs on the Apple GPU (MPS) and was compiled with `torch.compile` to fuse operations into
+into a mask. It runs on the Apple GPU (MPS) and was compiled with `torch.compile` [25] to fuse operations into
 fewer kernels. Getting it to compile at all needed the state packed into a few tensors, and a cap on buffers
 per kernel, because Metal allows at most 31. On the CPU in float64 it is bit-identical to Numba.
 
@@ -148,6 +148,10 @@ pointed straight at the engine. With training now about 50× faster, 30 seeded r
 practical.
 
 ## 2026-11-24 — Assignment 01 presentation
+
+We started the deck from a template drafted by Claude in Google Slides [18], with a heading for each section
+the brief required, in the style of a Code Bullet video. We kept all of its slides except one breaking down
+each member's role, because we wouldn't have had time to present it.
 
 **Structure.**
 
@@ -257,7 +261,7 @@ the software spec, the presentation, this journal and the code.
   are leads, not proven effects: the runs had different lengths, and seed 5 changed fitness, genome length
   and mutation rate at once. Attribution is left to the ablations in the test report.
 - **Library references added.** Beyond the slide's sources we cite the tools the system depends on: NumPy
-  (Harris et al., 2020), matplotlib (Hunter, 2007), pydantic, pygame-ce, Python 3.13, uv, ruff, ty and pytest.
+  [19], matplotlib [22], pydantic [26], pygame-ce [24], Python 3.13 [31], uv [28], ruff [29], ty [30] and pytest [27].
 
 ## 2026-12-04 — 30-seed experiments: level 1, OneMax and deceptive trap
 
@@ -370,12 +374,184 @@ with 200,000 evaluations, stopping at the optimum:
 - Test the explanation for sum beating tiered, e.g. a tiered variant that also counts time for non-clears.
 - Choose and run the external benchmark, or justify OneMax with [13] as the literature comparison.
 
+**Outcome of these items** (added 2026-12-11):
+
+- **Best configuration.** We report **sum fitness** as our best configuration and result (median 22.99 s,
+  best 21.57 s), and the README leads with it. In the experiments we kept the Assignment 01 configuration
+  (tiered) as the reference point, because every ablation is defined as one change from it. Switching the
+  reference would have meant re-running all 270 level 1 runs for no new information: the sum-vs-tiered
+  comparison already answers the question. The code defaults also stay as they were, so old runs resume.
+- **Why sum beats tiered.** Not tested. We didn't build the tiered variant that also counts time for
+  non-clears, so the explanation above (sum keeps selecting for speed before the first clear) is still a
+  hypothesis consistent with the convergence curves, not a confirmed cause. It is the first experiment we
+  would run next.
+- **External benchmark.** Done: Rastrigin, compared with a published GA (next entry).
+
+## 2026-12-04 — External benchmark: Rastrigin, compared with a published GA
+
+The spec requires at least one established external benchmark with published results, and OneMax only gave
+us a theoretical runtime to compare with. Our Assignment 01 plan named Rastrigin or Mario AI [7]. We chose
+**Rastrigin** [15]. It is a standard, highly multimodal test function (a grid of local minima around one
+global minimum), and Mayer and
+Lobet [14] report GA results on it under a setup we could match exactly with a bitstring genome, so our own
+operators run on it unchanged. Mario AI would have been closer to our game, but its published results are for
+reactive controllers scored over many levels, so our open-loop plans for one level couldn't be compared like
+for like.
+
+**Setup, matched to the paper** (their function 8, Tables 4–5):
+
+- f(x) = 10n + Σ (x_i² − 10 cos 2πx_i), minimised, f(0) = 0; n = 10 and n = 20.
+- Each x_i is 12 Gray-coded bits on [−5.12, 5.12] (step 0.0025). Each run shifts every variable's domain by a
+  random whole number of grid steps within ±0.5, so the optimum stays on the grid but its bit pattern changes
+  from run to run. The shift depends only on (n, seed), so every setting faces the same instances.
+- Success = f ≤ 10⁻⁴, which on this grid means hitting x = 0 exactly; budget 10,000·n evaluations, their cap.
+- **100 seeds per setting** (1–100), to match the paper's 100 runs; seeds 1–30 are the ones used everywhere
+  else. Success rates get a 95% Wilson interval [16], and our success counts are compared with the
+  published ones by Fisher's exact test [17]. Final f is compared between settings by the Wilcoxon rank-sum
+  test [10].
+- Settings: our GA (the level 1 operators: population 200, k = 5, single-point crossover, mutation 1/L); the
+  same GA with the paper's **shifted-Gray mutation** (their Appendix B) in place of ours and nothing else
+  changed; the GA on plain binary instead of Gray; the GA at the paper's population of 50; random search; and
+  the (1+1) hill climber.
+
+**Results** (solved out of 100, 95% Wilson interval; published: 94% at n = 10, 97% at n = 20):
+
+| Setting | n = 10 | n = 20 | Evaluations per success, n = 10 / 20 |
+|---|---|---|---|
+| Our GA (Gray) | 27 (19–36%) | 0 (0–4%) | 311,318 / – |
+| GA + shifted-Gray mutation | **100 (96–100%)** | **100 (96–100%)** | 27,400 / 55,348 |
+| GA, plain binary | 1 (0–5%) | 0 | – |
+| GA, population 50 | 3 (1–8%) | 0 | – |
+| Hill climber (1+1) | 0 | 0 | – |
+| Random search | 0 | 0 | – |
+| *Published GA (local optimisation + shifted Gray)* | *94%* | *97%* | *7,800 / 18,950* |
+| *Published CMA-ES (population 50)* | – | *0%* | – |
+
+"Evaluations per success" is the paper's measure: all evaluations spent before the target, failed runs
+included, divided by the number of successes.
+
+**What we learned.**
+
+- **Our GA as built is well below the published one** (27/100 vs 94/100 at n = 10, 0/100 vs 97/100 at
+  n = 20; Fisher p < 0.001 for both). Its typical failure is being one local minimum away: the median final f
+  at n = 10 is 0.995, which is one variable sitting at the neighbouring local minimum (x_i ≈ ±1) instead
+  of 0.
+- **The gap is almost all the mutation operator.** Swapping in the shifted-Gray mutation alone takes our GA
+  to 100/100 at both sizes, at least as good as the published success rate (p = 0.029 at n = 10, where we
+  solve more; p = 0.246 at n = 20, no detectable difference). With a plain Gray code, the step from a local
+  minimum to the optimum can need several simultaneous bit flips (a Hamming cliff), which bit-flip mutation at
+  1/L almost never makes. Re-coding each variable with a random shift every generation makes that step a
+  single flip in some generations. Selection and crossover were unchanged, so this is a clean ablation.
+- **It still costs 3–3.5× more evaluations per success** (27,400 vs 7,800; 55,348 vs 18,950). The published
+  GA also has a quadratic local-optimisation step, which we didn't implement, so the comparison is fair on
+  success rate but not on cost.
+- **Gray coding matters:** plain binary solves 1/100 at n = 10 against 27/100 with Gray, as the Hamming-cliff
+  explanation predicts.
+- **The paper's population of 50 doesn't suit our operators** (3/100): with negative tournaments and 1/L
+  mutation we need the larger population for diversity, the same pattern as level 1.
+- **Baselines:** the hill climber always stalls in a local minimum (best f 0.995 at n = 10) and random search
+  is far off (f > 35), so Rastrigin separates the algorithms clearly.
+- **Link back to level 1.** Rastrigin points at the same weakness as the game: runs fail by converging one
+  local optimum away, and the mutation operator decides whether they escape, while tournament size made no
+  difference. A mutation that can make larger, structured jumps, rather than more selection pressure, is the
+  most promising change for level 1 too.
+
+**Limitations of the comparison.** We match the paper's encoding, domain shift, target, evaluation cap and
+number of runs, but not its selection, crossover or local optimisation, so a difference in cost can't be
+pinned on one component. The published CMA-ES result (0% at n = 20) shows the setup is genuinely hard, not
+easy for every method.
+
+**Changes from the Assignment 01 plan.** The external benchmark is Rastrigin rather than Mario AI (reason
+above). It uses 100 seeds rather than 30, to match the published run count. The OneMax and trap search loops
+now share one function with Rastrigin; the stored OneMax and trap runs reproduce exactly. 144 tests now pass.
+
+## 2026-12-10 — Watching a whole population: `replay --population`
+
+**Why.** For the demonstration we wanted to show the GA working, not just its numbers. Until now `replay`
+showed one genome, the best, which hides what a population actually is. The image that started the project was
+Code Bullet's crowd of players all attempting a level at once [1], which was slide 2 of our Assignment 01
+presentation. So we built a viewer that plays every genome of a generation at once.
+
+**What it does.** `python -m evolution replay runs/seed1 --population` plays every genome of a generation in
+one window (`--generation N` picks one, `--top K` shows only the best K):
+
+- Each player is drawn as a faint, translucent ghost, so the density of the crowd shows where the population
+  goes and where it bunches up. A dark mark stays wherever a player died, so the deadly pits and geese show
+  up as clusters of marks.
+- The generation's best genome is drawn solid with a red outline.
+- The camera follows the furthest player still running; Tab switches to following the best. Space pauses,
+  Esc quits. The heads-up display shows the time, how many are running, cleared and dead, and the furthest
+  progress; at the end it prints how many cleared, died and ran out of time.
+
+Comparing an early generation with a late one makes the GA's behaviour visible: early on the crowd is
+scattered and most players drown in the first pits; late in a run almost every ghost follows the same route,
+which is the convergence on one route we kept seeing in the statistics.
+
+**How it was built.**
+
+- **Every generation's population is now saved** (`populations/genNNNN.npz`: genomes and fitness), so any
+  generation can be watched, not only the latest one in `checkpoint.npz`. `train --no-populations` turns it
+  off; runs trained before this change can only show their latest generation.
+- **`Game.run_tick`** advances a game by one physics tick, asking for a new action every `ticks_per_action`
+  ticks. Before, a game could only be stepped one decision (24 ticks) at a time, which is too coarse to draw
+  many games smoothly together.
+- **`gallop/crowd.py`** (`Crowd`) holds many ordinary `Game`s of the same level, each with its own world
+  (its own geese, horseshoes and death), and ticks them in step. Each game therefore plays out exactly as it
+  would alone. One consequence: the horseshoes and geese drawn are those of the player the camera follows,
+  because every player has its own copy of them.
+- **`CrowdRenderer`** in `gallop/render.py` draws the crowd with pygame-ce [24].
+
+**Design decision: the reference engine, not Numba.** The viewer runs on the Python reference engine, because
+it needs every game's state after every tick for drawing, while the Numba engine plays a whole game in one
+call and returns only the result. The reference engine keeps up with real time for about 1,000 players, so
+larger populations (our best runs have 2000) are shown with `--top`.
+
+**Validation.** Nine new test functions: `run_tick` plays the same game as `run_full` (on random genomes and on the
+hand-made solution), a crowd's games end exactly as they would alone, the camera's leader is the furthest
+running player, the renderer draws without a display, and populations are saved, can be turned off, and replay
+from the command line.
+
+## 2026-12-11 — Reflections on the demonstration
+
+**How it went.** Overall, the demonstration went well. We had a short slot, so we chose to get as much detail
+about the project across as we could, rather than going deep on one part.
+
+**The audience.** Some of the people we demonstrated to didn't quite grasp the purpose of a speedrunning
+agent: why evolve a fixed plan that clears one level as fast as possible, rather than a player that can play
+any level. We don't think this came from how we presented it. Our goal is narrow on purpose: an open-loop plan
+is the representation Code Bullet's videos use [1], it makes the search space a plain bitstring the GA can
+work on directly, and clear time gives an exact, deterministic fitness. The limitation is real, though, and
+it is the one we already list as future work: NEAT-style reactive controllers [8] that could generalise to new
+levels.
+
+**Questions we were asked.**
+
+- **The EA operators:** how our tournaments work (the negative tournament that removes the worst of k from
+  the pooled parents and children), single-point crossover, and the mutation rate (5/L, and why it beat 1/L).
+  These were the questions we were best prepared for, because the 30-seed ablations gave us evidence for each
+  choice rather than just the reasoning behind it.
+- **What the genome represents:** that each 6-bit gene is one action (no-op, left, right, jump, left-jump,
+  right-jump) held for 0.2 s, so a genome is the full list of button presses for one attempt at the level.
+- **Our use of AI coding assistance, and whether we learned anything when Claude [2] wrote much of the
+  code.** We explained that we were very specific about how the code should be architected when prompting:
+  for example the split into a game package that knows nothing about evolution and an evolver that only
+  talks to the game's API, the bitstring genome and our own operators. We reviewed the code it produced
+  carefully and asked for changes where it wasn't what we wanted. The design decisions, and the reasoning
+  recorded in this journal, were ours; the tests, the hand-made solution that must clear the level, and the
+  exact reproduction of earlier runs are how we checked that the code does what we designed.
+
+**What we take from it.** The questions focused on the core EA design and on how we used AI, not on the
+results. That matches the spec: we have to be able to explain and justify every part of the system, including
+code we didn't type ourselves. Being able to point to specific experiments for each operator choice made
+those answers much stronger than our Assignment 01 reasoning alone would have.
+
 ## References
 
 [1] Code Bullet, YouTube channel. https://www.youtube.com/@CodeBullet
 
-[2] Anthropic, Claude Code (model: Claude Opus 5.5), used to port the game to Python, implement the GA and the Numba and GPU engines, and run and summarise
-the experiments.
+[2] Anthropic, Claude Code (model: Claude Opus 5.5), used to port the game to Python, implement the GA, the
+Numba and GPU engines, the experiments and the population viewer, run and summarise the experiments, and draft
+updates to the README, which we reviewed and edited.
 
 [3] Holland, J. H. (1975) *Adaptation in Natural and Artificial Systems*. University of Michigan Press.
 
@@ -406,6 +582,53 @@ statistics of McGraw and Wong', *Journal of Educational and Behavioral Statistic
 [13] Droste, S., Jansen, T. and Wegener, I. (2002) 'On the analysis of the (1+1) evolutionary algorithm',
 *Theoretical Computer Science*, 276(1–2), pp. 51–81.
 
+[14] Mayer, A. and Lobet, M. (2019) [TODO: full article title], *Jordan Journal of Physics*, 12(1),
+[TODO: pages].
+
+[15] Rastrigin, L. A. (1974) *Systems of Extremal Control*. Moscow: Nauka.
+
+[16] Wilson, E. B. (1927) 'Probable inference, the law of succession, and statistical inference', *Journal of
+the American Statistical Association*, 22(158), pp. 209–212.
+
+[17] Fisher, R. A. (1922) 'On the interpretation of χ² from contingency tables, and the calculation of P',
+*Journal of the Royal Statistical Society*, 85(1), pp. 87–94.
+
+[18] Anthropic, Claude in Google Slides (model: Claude Opus 5.5), used to draft a template slide deck, with a
+heading for each section the Assignment 01 brief required, for our presentation.
+
+[19] Harris, C. R. et al. (2020) 'Array programming with NumPy', *Nature*, 585, pp. 357–362.
+
+[20] Lam, S. K., Pitrou, A. and Seibert, S. (2015) 'Numba: a LLVM-based Python JIT compiler', *Proceedings of
+the Second Workshop on the LLVM Compiler Infrastructure in HPC*, pp. 1–6.
+
+[21] Virtanen, P. et al. (2020) 'SciPy 1.0: fundamental algorithms for scientific computing in Python',
+*Nature Methods*, 17, pp. 261–272.
+
+[22] Hunter, J. D. (2007) 'Matplotlib: a 2D graphics environment', *Computing in Science & Engineering*, 9(3),
+pp. 90–95.
+
+[23] Paszke, A. et al. (2019) 'PyTorch: an imperative style, high-performance deep learning library',
+*Advances in Neural Information Processing Systems 32*, pp. 8024–8035.
+
+[24] Pygame Community Edition (2026) *pygame-ce* [Software]. Available at:
+https://github.com/pygame-community/pygame-ce
+
+[25] Ansel, J. et al. (2024) 'PyTorch 2: faster machine learning through dynamic Python bytecode
+transformation and graph compilation', *Proceedings of the 29th ACM International Conference on Architectural
+Support for Programming Languages and Operating Systems (ASPLOS '24)*, pp. 929–947.
+
+[26] Pydantic (2026) *Pydantic* [Software]. Available at: https://docs.pydantic.dev/
+
+[27] pytest development team (2026) *pytest* [Software]. Available at: https://docs.pytest.org/
+
+[28] Astral (2026a) *uv* [Software]. Available at: https://docs.astral.sh/uv/
+
+[29] Astral (2026b) *Ruff* [Software]. Available at: https://docs.astral.sh/ruff/
+
+[30] Astral (2026c) *ty* [Software]. Available at: https://docs.astral.sh/ty/
+
+[31] Python Software Foundation (2026) *Python 3.13 documentation*. Available at: https://docs.python.org/3.13/
+
 ## Source evaluation
 
 For each reference: how far we can trust it, and why it matters to this project.
@@ -417,7 +640,7 @@ For each reference: how far we can trust it, and why it matters to this project.
   action-sequence genome comes directly from that.
 
 **[2] Claude Code (AI tool)**
-- *Reliability:* not a source of facts. Its output can be wrong, so we validated it: 120 unit tests, a
+- *Reliability:* not a source of facts. Its output can be wrong, so we validated it: 144 unit tests, a
   hand-made solution that must clear the level, Numba checked against the reference engine on 685 games,
   and seed 6 reproduced exactly.
 - *Relevance:* it wrote much of the code and ran  the experiments, so the spec requires us to
@@ -449,8 +672,9 @@ For each reference: how far we can trust it, and why it matters to this project.
 - *Reliability:* high. It is a peer-reviewed IEEE CEC paper by the competition's organisers. It reports one
   competition's 2009 entrants, so it is a snapshot rather than a controlled comparison.
 - *Relevance:* it is the closest published work to ours (AI agents for a platformer), and the Mario AI
-  benchmark is our candidate external benchmark. Notably, the winning 2009 entry was an A* planner, not an
-  evolved controller.
+  benchmark was a candidate external benchmark. We chose Rastrigin [15] instead, because Mario AI's results
+  are for reactive controllers over many levels and couldn't be compared like for like with our open-loop
+  plans. Notably, the winning 2009 entry was an A* planner, not an evolved controller.
 
 **[8] Stanley & Miikkulainen (2002)**
 - *Reliability:* high. It is a peer-reviewed article in *Evolutionary Computation* (MIT Press) and one of the
@@ -466,7 +690,7 @@ For each reference: how far we can trust it, and why it matters to this project.
 
 **[10] Wilcoxon (1945)**
 - *Reliability:* high. It is the original peer-reviewed paper for one of the most widely used
-  non-parametric tests. We use SciPy's implementation (`mannwhitneyu`, the equivalent rank-sum test) rather
+  non-parametric tests. We use SciPy's [21] implementation (`mannwhitneyu`, the equivalent rank-sum test) rather
   than our own.
 - *Relevance:* our 30-run results are skewed and include runs with no clear, so we need a test that doesn't
   assume normality. The spec also names it.
@@ -489,3 +713,79 @@ For each reference: how far we can trust it, and why it matters to this project.
 - *Relevance:* it gives the published Θ(n log n) runtime of the (1+1) EA on OneMax, our first comparison
   with the literature. The comparison is like-for-like, because our hill climber is the same algorithm (1/n
   bit-flip mutation, ties accepted).
+
+**[14] Mayer & Lobet (2019)**
+- *Reliability:* moderate. It is a peer-reviewed journal article, but in a smaller physics journal rather than
+  a core EC venue, and its results come from one group's implementation. It does report its setup (encoding,
+  domain shift, target, evaluation cap, 100 runs) in enough detail for us to reproduce the conditions.
+- *Relevance:* it is our external benchmark comparison: published success rates and evaluation counts for a
+  GA on Rastrigin. Its shifted-Gray mutation, tested on its own in our GA, turned out to be the single change
+  that closed the gap.
+
+**[15] Rastrigin (1974)**
+- *Reliability:* high as the origin of the function. We use only the function's definition, which is
+  standard across the EC literature, not any results from the book.
+- *Relevance:* the function itself is our external benchmark problem.
+
+**[16] Wilson (1927)** and **[17] Fisher (1922)**
+- *Reliability:* high. Both are classic peer-reviewed statistics papers; we use SciPy's implementation of
+  Fisher's exact test and a standard formula for the Wilson interval.
+- *Relevance:* success rates out of 100 runs need an interval that behaves well near 0% and 100% (Wilson),
+  and comparing our success counts with the published ones needs a test for two proportions with small
+  counts (Fisher).
+
+**[18] Claude in Google Slides (AI tool)**
+- *Reliability:* not a source of facts. We used it only for the structure of the presentation, and we
+  checked its headings against the Assignment 01 brief so that every required section was covered.
+- *Relevance:* it shaped the slide structure, so it is declared alongside Claude Code [2].
+
+**[19] NumPy (Harris et al., 2020)**
+- *Reliability:* high. It is the standard array library for scientific Python, described in a peer-reviewed
+  *Nature* paper and very widely used and tested.
+- *Relevance:* it shaped how we wrote the EA. Genomes are NumPy bit arrays, so crossover, bit-flip mutation
+  and decoding are a few vectorised lines rather than loops, which kept our own operators short enough to
+  test thoroughly.
+
+**[20] Numba (Lam, Pitrou and Seibert, 2015)**
+- *Reliability:* high for our use. It is a widely used, actively maintained compiler, described in a
+  peer-reviewed workshop paper. Compiled code can differ subtly from Python, so we didn't take its
+  correctness on trust: the compiled engine is checked bit-for-bit against the reference engine.
+- *Relevance:* it made the 30-seed protocol practical. Compiling the engine made one game about 150× faster,
+  so 100 generations at population 2000 dropped from about 10 minutes to about 12 s. Without it the
+  experiments in this journal would not have fitted in the time we had.
+
+**[21] SciPy (Virtanen et al., 2020)**
+- *Reliability:* high. It is the standard scientific library for Python, described in a peer-reviewed
+  *Nature Methods* paper, and its statistical tests are widely used and checked.
+- *Relevance:* we use its Mann–Whitney U (Wilcoxon rank-sum) and Fisher's exact tests rather than writing our
+  own, so our statistical claims rest on a trusted implementation. It is used only for analysis, never in the
+  EA itself, so the rule against EA frameworks is respected.
+
+**[22] Matplotlib (Hunter, 2007)**
+- *Reliability:* high. It is the standard plotting library for Python, described in a peer-reviewed paper.
+- *Relevance:* it draws every chart we used to read our runs: per-run progress plots, and the convergence,
+  final-result and benchmark charts behind the analysis in this journal.
+
+**[23] PyTorch (Paszke et al., 2019) and [25] `torch.compile` (Ansel et al., 2024)**
+- *Reliability:* high. Both are peer-reviewed papers (NeurIPS, ASPLOS) about very widely used software.
+- *Relevance:* they were our GPU dead end. We built a batched GPU engine with them and measured it to be
+  about 4× slower than Numba on CPU cores, with float32 precision problems on the Apple GPU. That
+  measurement is why we chose the CPU-parallel Numba design.
+
+**[24] pygame-ce**
+- *Reliability:* moderate to high. It is a well-maintained community fork of pygame, not peer reviewed, and
+  used only for display, never for the results.
+- *Relevance:* it draws the game for playing it ourselves, for replaying evolved champions (which is how we
+  spotted the drown-early exploit), and for the population viewer we built for the demonstration.
+
+**[26] Pydantic**
+- *Reliability:* high for our use. It is a widely used, well-tested validation library, not peer reviewed.
+- *Relevance:* it validates level files, so a mistake in a level is caught with a clear message when it is
+  loaded, rather than silently changing the game the GA is evolving against.
+
+**[27] pytest, [28] uv, [29] Ruff, [30] ty and [31] Python 3.13**
+- *Reliability:* high. They are mainstream, actively maintained tools with public documentation; none is a
+  source of claims.
+- *Relevance:* they shaped how we built and checked the system rather than the EA itself. pytest runs the 144
+  tests that validate AI-written code; uv pins every dependency so runs reproduce on another machine; Ruff
+  and ty lint and type-check every push in CI. We pinned Python 3.13 because pygame-ce had no wheels for 3.15.
